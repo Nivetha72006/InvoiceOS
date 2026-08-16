@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+python-multipart
+pydantic
+reportlab
+pandas
+openpyxl
+python-dotenv
+pypdf
