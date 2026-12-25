@@ -1,66 +1,148 @@
-# InvoiceOS — Enterprise Multi-Agent Automated Billing Platform
+<div align="center">
 
-**InvoiceOS** is a full-stack automated billing and invoice processing platform. It accepts invoices and timesheets (PDF, Excel/CSV, scanned images via OCR, and `.eml`/`.txt` email payloads), validates document authenticity (`HTTP 422` rejection for non-invoice files), runs multi-agent verification and fraud screening, enforces manager approval, and supports real multi-channel dispatch (Live SMTP with attachments, Webmail compose handover, persistent Client Portal publishing, and EDI 810 / ERP Webhook sync).
+# InvoiceOS
+
+**Enterprise Multi-Agent Automated Billing & Invoice Processing Platform**
+
+[![CI](https://github.com/Nivetha72006/InvoiceOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Nivetha72006/InvoiceOS/actions/workflows/ci.yml)
+![Frontend](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite-6366F1)
+![Backend](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-10B981)
+![Auth](https://img.shields.io/badge/Auth-bcrypt%20%2B%20HS256%20JWT-8B5CF6)
+
+Transform raw invoices, timesheets, spreadsheets, scanned images, and email payloads into validated, audit-ready tax invoices with automated fraud screening, human-in-the-loop manager sign-off, and multi-channel dispatch.
+
+</div>
 
 ---
 
-## Key Architecture & 9-Stage Pipeline
+## Core Capabilities
 
-1. **Stage 0: Document Intake Upload** — Multi-format upload (`.pdf`, `.xlsx`, `.xls`, `.csv`, `.png`, `.jpg`, `.eml`, `.txt`). Non-invoice files are rejected (`HTTP 422` / `400`).
-2. **Stage 1: Intake Agent** — Real extraction using `pypdf`, `pandas`/`openpyxl`, and Windows OCR (`Windows.Media.Ocr`). Sample test documents are stored in `backend/samples/`.
-3. **Stage 2: Validation Agent** — Entity, ID, period, subtotal/tax/total, and duplicate validation.
-4. **Stage 3: Reasoning Agent** — Transparent billing analysis and trust score calculation.
-5. **Stage 4: Auto Resolve Agent** — Discrepancy surfacing and escalation routing.
-6. **Stage 5: Fraud Detection Agent** — Duplicate claims, file SHA-256 hash checks, impossible working hours, and historical anomaly screening.
-7. **Stage 6: Invoice Generator Agent** — Generates downloadable **PDF Tax Invoice** (`ReportLab`), **Excel/CSV GL Ledger**, **Email Draft**, and **SAP/EDI 810 ERP JSON**.
-8. **Stage 7: Approval Agent** — Human-in-the-loop sign-off persisted to SQLite (gates dispatch).
-9. **Stage 8: Dispatch Center** — Approval-gated delivery via **SMTP Gateway (with attachments)**, **Gmail / Outlook Webmail Handover**, **Client Portal Publishing**, and **ERP EDI 810 / Webhook Sync**.
+- **Real Authentication & Custom Roles**: SQLite-backed user registration and sign-in with `bcrypt` password hashing, HS256 JWT tokens, and support for preset or custom (`Other`) role designations.
+- **Strict Document Validation Gate**: Uploads are parsed and verified (`pypdf`, `pandas`/`openpyxl`, and `Windows.Media.Ocr` for images); non-invoice/non-timesheet files are automatically rejected with `HTTP 422` / `400`.
+- **Per-User Isolated Workspace**: All processed invoices, analytics metrics, pipeline runs, activity logs, and dispatch receipts are isolated per authenticated account in SQLite.
+- **Multi-Format Export**: Generate downloadable **PDF Tax Invoices** (`ReportLab`), **Excel/CSV GL Ledgers**, **RFC 2822 Email Drafts**, and **SAP / EDI 810 ERP JSON** payloads.
+- **Approval-Gated Real Dispatch**: Backend enforces manager approval (`HTTP 403` guard) before allowing **Live SMTP Delivery** (with real file attachments), **Gmail / Outlook Compose Handover** (with delivery confirmation), **Client Portal Publishing**, or **ERP EDI 810 / Webhook Sync**.
+
+---
+
+## 9-Stage Agent Pipeline
+
+| Stage | Component | Responsibility |
+|---|---|---|
+| **0** | **Upload Dropzone** | Multi-format ingestion (`.pdf`, `.xlsx`, `.xls`, `.csv`, `.png`, `.jpg`, `.eml`, `.txt`) |
+| **1** | **Intake Agent** | Extracts entities, dates, hours, line items, currency, and client/employee emails |
+| **2** | **Validation Agent** | Cross-checks entities, IDs, billing periods, subtotal/tax/total arithmetic, and duplicates |
+| **3** | **Reasoning Agent** | Produces transparent audit explanations and computes an evidence-backed Trust Score |
+| **4** | **Auto Resolve Agent** | Flags discrepancies and routes escalation items cleanly |
+| **5** | **Fraud Detection Agent** | Screens file SHA-256 hashes, duplicate IDs, impossible working hours, and historical outliers |
+| **6** | **Invoice Generator Agent** | Builds formatted PDF, CSV/Excel, Email Draft, and EDI 810 ERP JSON deliverables |
+| **7** | **Approval Agent** | Persists human-in-the-loop approval/rejection sign-off and audit notes to SQLite |
+| **8** | **Dispatch Center** | Transmits approved packages via SMTP, Webmail Handover, Client Portal, and ERP Webhook |
+
+---
+
+## Workspace Modules
+
+- **Dashboard**: Live KPI cards, processed revenue chart, average trust score, per-user invoice table, and real SQLite-backed **Recent Activity** feed.
+- **Analytics**: Real-time pipeline latency breakdown per stage, client billing ledger, and run/rejection history.
+- **AI Assistant**: Workspace-grounded Q&A backed directly by the signed-in user's SQLite invoice and validation records.
+- **Client Portal**: Self-service invoice tracker, format downloads, approval shortcuts, and live portal publish status.
+- **Admin Settings**: Editable user profile & role designation, extracted client/employee directory, and validation rule overview.
 
 ---
 
 ## Tech Stack
 
-- **Frontend**: React, Vite, TailwindCSS, Lucide Icons, Recharts, Axios
-- **Backend**: FastAPI, Python 3.10+, SQLite, `bcrypt`, `PyJWT` (HS256), `ReportLab`, `pypdf`, `pandas`, `openpyxl`, `Windows.Media.Ocr`
-- **CI**: GitHub Actions workflow (`.github/workflows/ci.yml`)
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, Vite 8, TailwindCSS v4, Lucide React, Recharts, Axios |
+| **Backend** | Python 3.10+, FastAPI, Uvicorn, Pydantic, ReportLab |
+| **Document Parsing** | `pypdf`, `pandas`, `openpyxl`, `Pillow`, Windows OCR (`Windows.Media.Ocr`) |
+| **Security & Data** | SQLite (`backend/invoiceos.db`), `bcrypt`, `PyJWT` (HS256) |
+| **CI/CD** | GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) |
+
+---
+
+## Project Structure
+
+```text
+InvoiceOS/
+├── .github/workflows/
+│   └── ci.yml                  # Frontend build & Python syntax CI
+├── backend/
+│   ├── app/
+│   │   ├── agents/             # Intake, Validation, Reasoning, AutoResolve, Fraud, Invoice, Approval
+│   │   ├── api/
+│   │   │   ├── router.py       # Unified FastAPI router & /process pipeline
+│   │   │   └── routes/         # Auth, Upload, Invoices CRUD, Dispatch, Analytics, Assistant
+│   │   ├── database/           # SQLite schema & user-scoped queries
+│   │   ├── services/           # Windows OCR service
+│   │   └── main.py             # FastAPI app entrypoint & static mounts
+│   ├── samples/                # Sample test documents (PDF, PNG, XLSX, EML, invalid TXT)
+│   └── requirements.txt
+├── public/
+│   └── favicon.svg             # InvoiceOS brand icon
+├── src/
+│   ├── components/
+│   │   ├── AuthPage.jsx        # Sign-In & Registration (including custom roles)
+│   │   └── InvoiceOSLogo.jsx   # Vector brand emblem
+│   ├── context/
+│   │   └── AuthContext.jsx     # Session & JWT auth context
+│   ├── api.js                  # Axios client with Bearer token interceptor
+│   └── App.jsx                 # Main workspace shell & 9-stage pipeline UI
+└── package.json
+```
 
 ---
 
 ## Quick Start
 
-### 1. Prerequisites
-- Node.js (v18+)
-- Python (v3.10+)
+### Prerequisites
+- **Node.js** `18+` (with `npm`)
+- **Python** `3.10+`
 
-### 2. Backend Setup
+### 1. Clone & Start Backend
 ```bash
-cd backend
+git clone https://github.com/Nivetha72006/InvoiceOS.git
+cd InvoiceOS/backend
 python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-API Docs: `http://127.0.0.1:8000/docs`
+- Backend API: `http://127.0.0.1:8000`
+- Interactive Swagger Docs: `http://127.0.0.1:8000/docs`
 
-### 3. Frontend Setup
+### 2. Start Frontend
+In a separate terminal from the repository root (`InvoiceOS/`):
 ```bash
 npm install
 npm run dev
 ```
-Web App: `http://localhost:5173`
+- Web App: `http://localhost:5173`
+
+---
+
+## Sample Test Documents (`backend/samples/`)
+
+Ready-to-test sample files are included in `backend/samples/` covering every supported ingestion path:
+
+| File | Format | Expected Outcome |
+|---|---|---|
+| `sample_tax_invoice.pdf` | PDF | Extracted & validated (`INV-2026-4108`, AED 19,425) |
+| `sample_timesheet_payroll.pdf` | PDF | Extracted & validated (`INV-2026-4109`, AED 12,500) |
+| `sample_scanned_invoice.png` | Image (PNG OCR) | Extracted via OCR (`INV-2026-4110`, USD 5,040) |
+| `sample_payroll_timesheet.xlsx` | Excel (XLSX) | Extracted & validated (`INV-2026-4111`, AED 11,280) |
+| `sample_invoice_email.eml` | Email (EML) | Extracted & validated (`INV-2026-4112`, AED 15,600) |
+| `invalid_meeting_notes.txt` | Text | Rejected (`HTTP 422` non-invoice validation gate) |
 
 ---
 
 ## Contributors
 
-| Contributor | GitHub Profile |
-|---|---|
-| **NIVETHA R** | [@Nivetha72006](https://github.com/Nivetha72006) |
-| **ROSHAN S** | [@RoshanSekar1106](https://github.com/RoshanSekar1106) |
-| **Sathya Prakash S** | [@sathyaprakash00](https://github.com/sathyaprakash00) |
-| **Shalini** | [@shalini2006official](https://github.com/shalini2006official) |
-
----
-
-## Security & Persistence
-- Real SQLite + `bcrypt` password hashing + HS256 JWT authentication.
-- Per-user workspace isolation across invoices, analytics, pipeline runs, activity audit logs, and dispatch receipts.
-- Local secrets (`.env`, `.jwt_secret`, `*.db`) and uploaded/generated runtime files are gitignored.
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/Nivetha72006"><sub><b>NIVETHA R</b><br/>@Nivetha72006</sub></a></td>
+    <td align="center"><a href="https://github.com/RoshanSekar1106"><sub><b>ROSHAN S</b><br/>@RoshanSekar1106</sub></a></td>
+    <td align="center"><a href="https://github.com/sathyaprakash00"><sub><b>Sathya Prakash S</b><br/>@sathyaprakash00</sub></a></td>
+    <td align="center"><a href="https://github.com/shalini2006official"><sub><b>Shalini</b><br/>@shalini2006official</sub></a></td>
+  </tr>
+</table>
