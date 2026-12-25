@@ -133,16 +133,3 @@ Ready-to-test sample files are included in `backend/samples/` covering every sup
 | `sample_payroll_timesheet.xlsx` | Excel (XLSX) | Extracted & validated (`INV-2026-4111`, AED 11,280) |
 | `sample_invoice_email.eml` | Email (EML) | Extracted & validated (`INV-2026-4112`, AED 15,600) |
 | `invalid_meeting_notes.txt` | Text | Rejected (`HTTP 422` non-invoice validation gate) |
-
----
-
-## Contributors
-
-<table>
-  <tr>
-    <td align="center"><a href="https://github.com/Nivetha72006"><sub><b>NIVETHA R</b><br/>@Nivetha72006</sub></a></td>
-    <td align="center"><a href="https://github.com/RoshanSekar1106"><sub><b>ROSHAN S</b><br/>@RoshanSekar1106</sub></a></td>
-    <td align="center"><a href="https://github.com/sathyaprakash00"><sub><b>Sathya Prakash S</b><br/>@sathyaprakash00</sub></a></td>
-    <td align="center"><a href="https://github.com/shalini2006official"><sub><b>Shalini</b><br/>@shalini2006official</sub></a></td>
-  </tr>
-</table>
