@@ -2,7 +2,11 @@ import os
 import sqlite3
 from contextlib import contextmanager
 
-DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../invoiceos.db"))
+DB_PATH = os.path.abspath(
+    os.environ.get("DATABASE_PATH")
+    or os.path.join(os.path.dirname(__file__), "../../invoiceos.db")
+)
+os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 
 
 def get_connection() -> sqlite3.Connection:

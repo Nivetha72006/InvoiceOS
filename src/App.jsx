@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import {
+  API_BASE_URL,
   uploadFile,
   processInvoice,
   getAnalytics,
@@ -1223,7 +1224,7 @@ function UploadStage({
         : detail?.message
         ? detail.message
         : err?.code === "ERR_NETWORK"
-        ? "Cannot reach backend server at http://127.0.0.1:8000. Please ensure the FastAPI server is running."
+        ? `Cannot reach backend server (${API_BASE_URL || window.location.origin}). Please ensure the FastAPI server is running.`
         : err?.message || "Document validation failed.";
 
       setWorkflowResult(null);
@@ -2057,7 +2058,7 @@ InvoiceOS Operations`;
                 <Printer className="w-3.5 h-3.5" /> Print
               </button>
               <a
-                href={`http://127.0.0.1:8000/generated_invoices/${invoiceId}.pdf`}
+                href={`${API_BASE_URL}/generated_invoices/${invoiceId}.pdf`}
                 target="_blank"
                 rel="noreferrer"
                 className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-700 rounded-lg shadow-sm transition-colors cursor-pointer"
@@ -2597,7 +2598,7 @@ function DispatchStage({ workflowResult, setWorkflowResult, onStage }) {
         emailLink.click();
       } else {
         const pdfLink = document.createElement("a");
-        pdfLink.href = `http://127.0.0.1:8000/generated_invoices/${invoiceId}.pdf`;
+        pdfLink.href = `${API_BASE_URL}/generated_invoices/${invoiceId}.pdf`;
         pdfLink.target = "_blank";
         pdfLink.download = `${invoiceId}_TaxInvoice.pdf`;
         pdfLink.click();
@@ -3830,7 +3831,7 @@ function ClientPortal({ onNavigate, onStage, workflowResult, setWorkflowResult }
       a.click();
     } else {
       const a = document.createElement("a");
-      a.href = `http://127.0.0.1:8000/generated_invoices/${invId}.pdf`;
+      a.href = `${API_BASE_URL}/generated_invoices/${invId}.pdf`;
       a.target = "_blank";
       a.download = `${invId}_TaxInvoice.pdf`;
       a.click();

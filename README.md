@@ -133,3 +133,19 @@ Ready-to-test sample files are included in `backend/samples/` covering every sup
 | `sample_payroll_timesheet.xlsx` | Excel (XLSX) | Extracted & validated (`INV-2026-4111`, AED 11,280) |
 | `sample_invoice_email.eml` | Email (EML) | Extracted & validated (`INV-2026-4112`, AED 15,600) |
 | `invalid_meeting_notes.txt` | Text | Rejected (`HTTP 422` non-invoice validation gate) |
+
+---
+
+## Cloud & Docker Deployment
+
+### Option A: One-Click Deploy on Render
+This repository includes [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile) configured for a unified full-stack Web Service (FastAPI API + built React SPA + Tesseract OCR):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Nivetha72006/InvoiceOS)
+
+### Option B: Production Docker Container
+```bash
+docker build -t invoiceos .
+docker run -p 8000:8000 -e JWT_SECRET="replace-with-strong-secret" invoiceos
+```
+Then open `http://localhost:8000` (API docs at `http://localhost:8000/docs`).

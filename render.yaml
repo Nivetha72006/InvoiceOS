@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: invoiceos
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_PATH
+        value: /app/backend/invoiceos.db

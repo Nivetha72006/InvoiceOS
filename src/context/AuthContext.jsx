@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { getCurrentUser, loginUser, registerUser, updateUserProfileApi } from "../api";
+import { API_BASE_URL, getCurrentUser, loginUser, registerUser, updateUserProfileApi } from "../api";
 
 export const AuthContext = createContext(null);
 
@@ -11,7 +11,8 @@ function extractErrorMessage(err, fallback) {
   if (typeof detail === "string" && detail.trim()) return detail;
   if (detail && typeof detail === "object" && detail.message) return detail.message;
   if (err?.code === "ERR_NETWORK" || err?.message?.includes("Network Error")) {
-    return "Cannot connect to authentication server (http://127.0.0.1:8000). Please ensure the backend is running.";
+    const target = API_BASE_URL || window.location.origin;
+    return `Cannot connect to authentication server (${target}). Please ensure the backend is running.`;
   }
   return err?.message || fallback;
 }

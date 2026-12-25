@@ -1,14 +1,16 @@
 import os
+import shutil
 import subprocess
 
 
 def extract_text_from_image(image_path: str) -> str:
-    """Extract text from an image file using Windows built-in Windows.Media.Ocr."""
+    """Extract text from an image via Windows.Media.Ocr (Windows) or tesseract CLI (Linux/Docker)."""
     abs_path = os.path.abspath(image_path)
     if not os.path.exists(abs_path):
         return ""
 
-    ps_script = r"""
+    if os.name == "nt":
+        ps_script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
@@ -47,20 +49,36 @@ foreach ($line in $result.Lines) {
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Write-Output ($lines -join "`n")
 """
-    env = os.environ.copy()
-    env["OCR_IMAGE_PATH"] = abs_path
-    try:
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=20,
-            env=env,
-        )
-        if proc.returncode == 0:
-            return (proc.stdout or "").strip()
-    except Exception:
-        pass
+        env = os.environ.copy()
+        env["OCR_IMAGE_PATH"] = abs_path
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+                env=env,
+            )
+            if proc.returncode == 0 and (proc.stdout or "").strip():
+                return (proc.stdout or "").strip()
+        except Exception:
+            pass
+
+    if shutil.which("tesseract"):
+        try:
+            proc = subprocess.run(
+                ["tesseract", abs_path, "stdout", "--psm", "6"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=25,
+            )
+            if proc.returncode == 0:
+                return (proc.stdout or "").strip()
+        except Exception:
+            pass
+
     return ""
