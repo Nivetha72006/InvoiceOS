@@ -1,7 +1,24 @@
 import { useState, useRef, useEffect } from "react";
-import { uploadFile, processInvoice, getAnalytics, dispatchEmailApi } from "./api";
-import { useAuth, DEMO_USERS } from "./context/AuthContext";
+import {
+  uploadFile,
+  processInvoice,
+  getAnalytics,
+  getActivitiesApi,
+  clearActivitiesApi,
+  dispatchEmailApi,
+  testSmtpApi,
+  confirmWebmailDispatchApi,
+  dispatchPortalApi,
+  dispatchErpApi,
+  getInvoices,
+  updateInvoiceApi,
+  deleteInvoiceApi,
+  clearInvoicesApi,
+  queryAssistantApi,
+} from "./api";
+import { useAuth } from "./context/AuthContext";
 import AuthPage from "./components/AuthPage";
+import InvoiceOSLogo from "./components/InvoiceOSLogo";
 import {
   Home, FolderUp, Bot, Inbox, CheckCircle2, Brain, RotateCw, ShieldAlert,
   FileText, ClipboardCheck, Send, BarChart3, MessageSquare, UserCircle2,
@@ -18,10 +35,6 @@ import {
   CartesianGrid, Tooltip, ResponsiveContainer
 } from "recharts";
 
-/* ---------------------------------------------------------------- */
-/*  MOCK DATA                                                        */
-/* ---------------------------------------------------------------- */
-
 const STAGES = [
   { key: "upload", label: "Upload", icon: FolderUp },
   { key: "intake", label: "Intake", icon: Inbox },
@@ -36,7 +49,7 @@ const STAGES = [
 
 const NAV_ITEMS = [
   { type: "single", key: "dashboard", label: "Dashboard", icon: Home },
-  { type: "single", key: "pipeline", label: "Upload Timesheet", icon: FolderUp, stage: 0 },
+  { type: "single", key: "pipeline", label: "Upload Document", icon: FolderUp, stage: 0 },
   {
     type: "group", label: "AI Agents", icon: Bot,
     children: [
@@ -56,48 +69,40 @@ const NAV_ITEMS = [
   { type: "single", key: "admin", label: "Admin Settings", icon: Settings },
 ];
 
-const STATS = [
-  { label: "Today's Invoices", value: "128", delta: "+12%", up: true, icon: FileText, tone: "violet" },
-  { label: "Pending", value: "34", delta: "-5%", up: false, icon: Clock, tone: "amber" },
-  { label: "Revenue", value: "\u20B918.4L", delta: "+8.2%", up: true, icon: IndianRupee, tone: "emerald" },
-  { label: "AI Accuracy", value: "96.8%", delta: "+0.6%", up: true, icon: Cpu, tone: "sky" },
-  { label: "Fraud Alerts", value: "3", delta: "+2", up: false, icon: ShieldAlert, tone: "rose" },
-];
-
-const RECENT_ACTIVITY = [
-  { time: "2 min ago", text: "Invoice INV-2031 cleared Fraud Detection", tone: "emerald", icon: ShieldCheck },
-  { time: "9 min ago", text: "Auto Resolve fixed a missing punch-out time on TS-118", tone: "violet", icon: RotateCw },
-  { time: "21 min ago", text: "Reasoning Agent flagged INV-2028 for manual approval", tone: "amber", icon: Brain },
-  { time: "40 min ago", text: "Dispatch delivered 14 invoices to Client Portal", tone: "sky", icon: Send },
-  { time: "1 hr ago", text: "Fraud Agent caught a duplicate claim on TS-104", tone: "rose", icon: AlertTriangle },
-];
-
-const REVENUE_TREND = [
-  { day: "Mon", value: 2.1 }, { day: "Tue", value: 2.6 }, { day: "Wed", value: 2.3 },
-  { day: "Thu", value: 3.1 }, { day: "Fri", value: 2.9 }, { day: "Sat", value: 1.8 },
-  { day: "Sun", value: 2.4 },
-];
-
-const MONTHLY_TREND = [
-  { month: "Jan", revenue: 14.2, fraud: 5 }, { month: "Feb", revenue: 15.8, fraud: 4 },
-  { month: "Mar", revenue: 16.1, fraud: 6 }, { month: "Apr", revenue: 17.4, fraud: 3 },
-  { month: "May", revenue: 18.4, fraud: 3 }, { month: "Jun", revenue: 19.2, fraud: 2 },
-];
-
-const PROCESSING_TIME = [
-  { stage: "Intake", seconds: 4 }, { stage: "Validate", seconds: 7 },
-  { stage: "Reason", seconds: 9 }, { stage: "Resolve", seconds: 5 },
-  { stage: "Fraud", seconds: 6 }, { stage: "Invoice", seconds: 3 },
-  { stage: "Approve", seconds: 11 }, { stage: "Dispatch", seconds: 2 },
-];
-
-const CLIENT_STATS = [
-  { client: "Meridian Logistics", invoices: 412, revenue: "\u20B96.2L", accuracy: "97.4%" },
-  { client: "Orbit Retail Group", invoices: 318, revenue: "\u20B94.8L", accuracy: "95.1%" },
-  { client: "Northbridge Foods", invoices: 266, revenue: "\u20B93.6L", accuracy: "98.0%" },
-  { client: "Solis Manufacturing", invoices: 204, revenue: "\u20B92.9L", accuracy: "94.6%" },
-  { client: "Harbor & Co.", invoices: 151, revenue: "\u20B91.9L", accuracy: "96.9%" },
-];
+function dbRowToWorkflow(row) {
+  if (!row) return null;
+  return {
+    status: "completed",
+    total_ms: row.processing_ms || 0,
+    workflow: {
+      intake: {
+        agent: "Intake Agent",
+        status: "completed",
+        is_valid_document: true,
+        document_type: row.document_type || "PDF",
+        filename: row.filename,
+        extracted_json: row.extracted_json || {},
+        confidence: row.validation_json?.confidence || 90,
+      },
+      validation: row.validation_json || {},
+      reasoning: row.reasoning_json || {},
+      autoresolve: row.autoresolve_json || {},
+      fraud: row.fraud_json || {},
+      invoice: {
+        ...(row.invoice_json || {}),
+        invoice_id: row.id,
+        selected_format: row.selected_format || row.invoice_json?.selected_format || "PDF",
+      },
+      approval: {
+        ...(row.approval_json || {}),
+        decision: row.approval_decision || row.approval_json?.decision || "pending",
+      },
+      dispatch: row.dispatch_json || {},
+      db_status: row.status,
+      recipient_email: row.recipient_email || "",
+    },
+  };
+}
 
 const TONE = {
   violet: { bg: "bg-violet-50", text: "text-violet-700", ring: "ring-violet-200", solid: "bg-violet-600", bar: "bg-violet-500" },
@@ -214,10 +219,8 @@ function SidebarContent({ active, stage, onNavigate, onStage }) {
 
   return (
     <div className="flex flex-col h-full bg-slate-900 text-slate-300">
-      <div className="flex items-center gap-2 px-5 h-16 border-b border-slate-800 shrink-0">
-        <div className="w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center">
-          <Layers className="w-4 h-4 text-white" />
-        </div>
+      <div className="flex items-center gap-2.5 px-5 h-16 border-b border-slate-800 shrink-0">
+        <InvoiceOSLogo className="w-8 h-8 shrink-0" />
         <span className="text-white font-semibold tracking-tight">InvoiceOS</span>
       </div>
 
@@ -299,38 +302,63 @@ function SidebarContent({ active, stage, onNavigate, onStage }) {
   );
 }
 
-function Topbar({ title, onMenu, onNavigate }) {
-  const { user, logout, loginDemo } = useAuth();
+function Topbar({ title, onMenu, onNavigate, onStage, setWorkflowResult }) {
+  const { user, logout } = useAuth();
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [allInvoices, setAllInvoices] = useState([]);
   const [pushStatus, setPushStatus] = useState(() => {
     if (typeof window !== "undefined" && "Notification" in window) {
       return Notification.permission;
     }
     return "unsupported";
   });
-  const [unreadCount, setUnreadCount] = useState(3);
+  const [unreadCount, setUnreadCount] = useState(0);
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
+  const searchRef = useRef(null);
 
-  const [notifications, setNotifications] = useState(() => {
-    const store = getUserDashboardData(user?.email);
-    const acts = store?.activities || [];
-    if (acts.length > 0) {
-      return acts.map((a, idx) => ({
-        id: idx + 1,
-        title: a.text,
-        time: a.time || "Just now",
-        tone: a.tone || "emerald",
-        read: false
-      }));
+  const [notifications, setNotifications] = useState([]);
+
+  const fetchUserNotifs = async (isUpdate = false) => {
+    if (!user?.email) {
+      setNotifications([]);
+      setAllInvoices([]);
+      return;
     }
-    return [
-      { id: 1, title: "Tax Invoice INV-2026-10001 dispatched via Mail to Client", time: "Just now", tone: "sky", read: false },
-      { id: 2, title: "Manager approved timesheet billing for Carlos Smith", time: "5m ago", tone: "emerald", read: false },
-      { id: 3, title: "Fraud Detection Agent: Zero anomalies found (Low Risk 8/100)", time: "12m ago", tone: "violet", read: false },
-    ];
-  });
+    try {
+      const [actRes, invRes] = await Promise.all([getActivitiesApi(), getInvoices()]);
+      const acts = actRes?.activities || [];
+      setAllInvoices(invRes?.invoices || []);
+      setNotifications(
+        acts.map((a, idx) => ({
+          id: a.id || idx + 1,
+          title: a.text,
+          time: a.created_at
+            ? new Date(a.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : "Just now",
+          tone: a.tone || "emerald",
+          read: false,
+        }))
+      );
+      if (isUpdate) {
+        setUnreadCount((c) => c + 1);
+      }
+    } catch {
+      // Keep current notifications on transient fetch errors
+    }
+  };
+
+  useEffect(() => {
+    fetchUserNotifs(false);
+    function handleUpdate() {
+      fetchUserNotifs(true);
+    }
+    window.addEventListener("invoiceos_data_updated", handleUpdate);
+    return () => window.removeEventListener("invoiceos_data_updated", handleUpdate);
+  }, [user?.email]);
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -339,6 +367,9 @@ function Topbar({ title, onMenu, onNavigate }) {
       }
       if (notifRef.current && !notifRef.current.contains(event.target)) {
         setNotifOpen(false);
+      }
+      if (searchRef.current && !searchRef.current.contains(event.target)) {
+        setSearchOpen(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
@@ -354,9 +385,9 @@ function Topbar({ title, onMenu, onNavigate }) {
       setPushStatus(permission);
       if (permission === "granted") {
         try {
-          new Notification("InvoiceOS Notifications Enabled! 🔔", {
-            body: "You will now receive live desktop alerts on approvals, dispatches, and fraud checks.",
-            icon: "/favicon.ico"
+          new Notification("InvoiceOS Notifications Enabled", {
+            body: "You will receive live desktop alerts on document validation, approvals, and dispatches.",
+            icon: "/favicon.ico",
           });
         } catch (e) {
           console.warn("Desktop notification trigger notice:", e);
@@ -368,9 +399,9 @@ function Topbar({ title, onMenu, onNavigate }) {
   function handleSendTestNotification() {
     if (pushStatus === "granted") {
       try {
-        new Notification("InvoiceOS Alert: New Dispatch Verified", {
-          body: "Tax invoice package was successfully queued and delivered to client accounts.",
-          icon: "/favicon.ico"
+        new Notification("InvoiceOS Alert", {
+          body: "Live system notifications are active for your workspace.",
+          icon: "/favicon.ico",
         });
       } catch (e) {
         console.warn("Notification notice:", e);
@@ -378,10 +409,10 @@ function Topbar({ title, onMenu, onNavigate }) {
     }
     const newNotif = {
       id: Date.now(),
-      title: "Test Alert: Live system notifications are active and operational",
+      title: "Notification test verified",
       time: "Just now",
       tone: "emerald",
-      read: false
+      read: false,
     };
     setNotifications((prev) => [newNotif, ...prev]);
     setUnreadCount((c) => c + 1);
@@ -406,12 +437,77 @@ function Topbar({ title, onMenu, onNavigate }) {
         <h1 className="text-lg font-semibold text-slate-800">{title}</h1>
       </div>
       <div className="flex items-center gap-3">
-        <div className="hidden sm:flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2 w-56">
-          <Search className="w-4 h-4 text-slate-400" />
-          <input
-            placeholder="Search invoices, clients..."
-            className="bg-transparent text-sm outline-none w-full placeholder:text-slate-400"
-          />
+        <div className="relative hidden sm:block" ref={searchRef}>
+          <div className="flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2 w-60 focus-within:ring-2 focus-within:ring-violet-200 focus-within:bg-white border border-transparent focus-within:border-violet-300 transition-all">
+            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <input
+              value={searchQuery}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchOpen(true);
+              }}
+              placeholder="Search invoices, clients..."
+              className="bg-transparent text-sm outline-none w-full placeholder:text-slate-400"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {searchOpen && searchQuery.trim() && (
+            <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-2 z-50 animate-fadeIn">
+              {(() => {
+                const q = searchQuery.trim().toLowerCase();
+                const matches = allInvoices.filter((inv) =>
+                  [inv.id, inv.client_name, inv.employee_name, inv.vendor_name, inv.period, inv.status]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q))
+                );
+                if (matches.length === 0) {
+                  return (
+                    <p className="text-xs text-slate-400 px-3 py-3 text-center">
+                      No matching invoices found for "{searchQuery}".
+                    </p>
+                  );
+                }
+                return (
+                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {matches.slice(0, 6).map((inv) => (
+                      <button
+                        key={inv.id}
+                        type="button"
+                        onClick={() => {
+                          if (setWorkflowResult) setWorkflowResult(dbRowToWorkflow(inv));
+                          if (onNavigate) onNavigate("pipeline");
+                          if (onStage) onStage(6);
+                          setSearchOpen(false);
+                          setSearchQuery("");
+                        }}
+                        className="w-full text-left px-3 py-2.5 hover:bg-violet-50 rounded-xl transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-violet-700 font-mono truncate">{inv.id}</p>
+                          <p className="text-[11px] text-slate-600 truncate">
+                            {inv.client_name || "Unspecified"} &middot; {inv.employee_name || inv.vendor_name || "N/A"}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-bold text-slate-800 font-mono shrink-0">
+                          {inv.currency || "AED"} {Number(inv.net_pay || 0).toLocaleString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
 
         {/* Interactive Notification Bell */}
@@ -431,7 +527,6 @@ function Topbar({ title, onMenu, onNavigate }) {
             )}
           </button>
 
-          {/* Notifications Dropdown Panel */}
           {notifOpen && (
             <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 z-50 animate-fadeIn space-y-3">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
@@ -458,12 +553,11 @@ function Topbar({ title, onMenu, onNavigate }) {
                 </div>
               </div>
 
-              {/* Push Notifications Enable Banner */}
               <div className="p-3 bg-violet-50/80 border border-violet-100 rounded-xl flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-violet-950">Browser Desktop Alerts</p>
                   <p className="text-[10px] text-violet-700">
-                    {pushStatus === "granted" ? "✓ Push notifications are active" : "Get instant alerts on approvals & dispatches"}
+                    {pushStatus === "granted" ? "Push notifications are active" : "Get instant alerts on approvals & dispatches"}
                   </p>
                 </div>
                 {pushStatus === "granted" ? (
@@ -485,15 +579,14 @@ function Topbar({ title, onMenu, onNavigate }) {
                 )}
               </div>
 
-              {/* Notification Items List */}
               <div className="max-h-64 overflow-y-auto space-y-2 divide-y divide-slate-50">
                 {notifications.length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center py-6">No new notifications.</p>
+                  <p className="text-xs text-slate-400 text-center py-6">No notifications yet.</p>
                 ) : (
                   notifications.map((n) => (
                     <div
                       key={n.id}
-                      className="pt-2 first:pt-0 flex items-start gap-2.5 p-1.5 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                      className="pt-2 first:pt-0 flex items-start gap-2.5 p-1.5 hover:bg-slate-50 rounded-lg transition-colors"
                     >
                       <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${n.tone === "sky" ? "bg-sky-500" : n.tone === "violet" ? "bg-violet-500" : n.tone === "rose" ? "bg-rose-500" : "bg-emerald-500"}`} />
                       <div className="flex-1 min-w-0">
@@ -551,35 +644,11 @@ function Topbar({ title, onMenu, onNavigate }) {
                     if (onNavigate) onNavigate("admin");
                     setProfileOpen(false);
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 rounded-lg hover:bg-slate-100 transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-700 rounded-lg hover:bg-slate-100 transition-colors text-left cursor-pointer"
                 >
                   <User className="w-3.5 h-3.5 text-slate-500" />
-                  Account Profile & Settings
+                  Account Profile &amp; Settings
                 </button>
-              </div>
-
-              <div className="border-t border-slate-100 pt-1.5">
-                <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Switch Persona
-                </p>
-                {DEMO_USERS.map((demo) => (
-                  <button
-                    key={demo.id}
-                    type="button"
-                    onClick={() => {
-                      loginDemo(demo);
-                      setProfileOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors text-left ${
-                      user?.email === demo.email ? "bg-violet-50 text-violet-700 font-semibold" : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    <div className={`w-4 h-4 rounded bg-gradient-to-br ${demo.avatarBg} text-white text-[9px] font-bold flex items-center justify-center shrink-0`}>
-                      {demo.initials}
-                    </div>
-                    <span className="truncate">{demo.name} ({demo.role.split(" ")[0]})</span>
-                  </button>
-                ))}
               </div>
 
               <div className="border-t border-slate-100 pt-1 mt-1">
@@ -589,7 +658,7 @@ function Topbar({ title, onMenu, onNavigate }) {
                     logout();
                     setProfileOpen(false);
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-rose-600 rounded-lg hover:bg-rose-50 transition-colors text-left"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-rose-600 rounded-lg hover:bg-rose-50 transition-colors text-left cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Sign Out of InvoiceOS
@@ -604,235 +673,126 @@ function Topbar({ title, onMenu, onNavigate }) {
 }
 
 /* ---------------------------------------------------------------- */
-/*  PERSISTENT USER-SCOPED STORAGE & HELPERS                         */
+/*  PERSISTENT USER-SCOPED ACTIVITY HELPERS (SQLITE-BACKED)          */
 /* ---------------------------------------------------------------- */
 
-export function getUserStorageKey(email) {
-  return `invoiceos_user_dashboard_${(email || "guest").toLowerCase().trim()}`;
-}
-
-export function getUserDashboardData(email) {
-  if (!email) return null;
-  const key = getUserStorageKey(email);
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Error reading user dashboard data:", e);
+// Remove any legacy localStorage mock/cached activity logs from earlier builds
+try {
+  if (typeof window !== "undefined" && window.localStorage) {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("invoiceos_user_dashboard_"))
+      .forEach((k) => localStorage.removeItem(k));
   }
-  
-  // Baseline initial state for this email
-  return {
-    todayInvoices: 0,
-    pending: 0,
-    totalRevenue: 0,
-    aiAccuracy: 98.2,
-    fraudAlerts: 0,
-    invoices: [],
-    activities: [
-      { time: "Just now", text: `Authenticated as ${email}. Ready to process timesheets and invoices.`, tone: "emerald", iconName: "ShieldCheck" }
-    ],
-    revenueTrend: [
-      { day: "Mon", value: 0 }, { day: "Tue", value: 0 }, { day: "Wed", value: 0 },
-      { day: "Thu", value: 0 }, { day: "Fri", value: 0 }, { day: "Sat", value: 0 },
-      { day: "Sun", value: 0 }
-    ]
-  };
+} catch {
+  // Ignore storage cleanup errors
 }
 
-export function saveUserDashboardData(email, data) {
-  if (!email) return;
-  const key = getUserStorageKey(email);
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
+export function notifyActivityUpdated() {
+  if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("invoiceos_data_updated"));
-  } catch (e) {
-    console.error("Error saving user dashboard data:", e);
   }
 }
 
-export function recordProcessedInvoice(email, invoiceData) {
-  if (!email || !invoiceData) return;
-  const store = getUserDashboardData(email) || {
-    todayInvoices: 0,
-    pending: 0,
-    totalRevenue: 0,
-    aiAccuracy: 98.2,
-    fraudAlerts: 0,
-    invoices: [],
-    activities: [],
-    revenueTrend: [
-      { day: "Mon", value: 0 }, { day: "Tue", value: 0 }, { day: "Wed", value: 0 },
-      { day: "Thu", value: 0 }, { day: "Fri", value: 0 }, { day: "Sat", value: 0 },
-      { day: "Sun", value: 0 }
-    ]
-  };
-  
-  const invId = invoiceData.invoice_id || invoiceData.id || "INV-2026-2291";
-  const existingIdx = (store.invoices || []).findIndex(i => i.id === invId);
-  const amountNumber = typeof invoiceData.amount === "number" ? invoiceData.amount : parseFloat(String(invoiceData.amount).replace(/[^0-9.]/g, "")) || 17130;
-  
-  const formattedInv = {
-    id: invId,
-    employee: invoiceData.employee || invoiceData.employee_name || "Arjun Mehta",
-    empId: invoiceData.empId || invoiceData.employee_id || "EMP-2291",
-    client: invoiceData.client || invoiceData.client_name || "Nova Retail Pvt Ltd",
-    month: invoiceData.month || invoiceData.pay_period || "August 2026",
-    amount: amountNumber,
-    workingDays: invoiceData.workingDays || invoiceData.working_days || 21,
-    overtimeHours: invoiceData.overtimeHours || invoiceData.overtime_hours || 5.5,
-    status: invoiceData.status || "Dispatched",
-    recipient: invoiceData.recipient || "billing@novaretail.com",
-    timestamp: "Today, " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    dateIso: new Date().toISOString()
-  };
-
-  let updatedInvoices = [...(store.invoices || [])];
-  if (existingIdx >= 0) {
-    updatedInvoices[existingIdx] = formattedInv;
-  } else {
-    updatedInvoices.unshift(formattedInv);
+export function formatActivityTime(isoString) {
+  if (!isoString) return "Just now";
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return String(isoString);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
-
-  const totalRev = updatedInvoices.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-  
-  const newActivity = {
-    time: "Just now",
-    text: `Invoice ${formattedInv.id} for ${formattedInv.employee} (${formattedInv.client}) ${formattedInv.status.toLowerCase()} \u2014 AED ${formattedInv.amount.toLocaleString()}`,
-    tone: "emerald",
-    iconName: "FileCheck2"
-  };
-
-  // Update revenue trend
-  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const currentDayName = days[new Date().getDay()];
-  const updatedTrend = (store.revenueTrend || REVENUE_TREND).map(item => {
-    if (item.day === currentDayName) {
-      return { ...item, value: Math.round((totalRev / 1000) * 10) / 10 };
-    }
-    return item;
+  return d.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
-
-  const updatedStore = {
-    ...store,
-    todayInvoices: updatedInvoices.length,
-    pending: 0,
-    totalRevenue: totalRev,
-    aiAccuracy: 98.2,
-    fraudAlerts: store.fraudAlerts || 0,
-    invoices: updatedInvoices,
-    activities: [newActivity, ...(store.activities || []).slice(0, 8)],
-    revenueTrend: updatedTrend
-  };
-
-  saveUserDashboardData(email, updatedStore);
-  return updatedStore;
-}
-
-export function removeProcessedInvoice(email, invoiceId) {
-  if (!email || !invoiceId) return;
-  const store = getUserDashboardData(email);
-  if (!store || !store.invoices) return;
-
-  const updatedInvoices = store.invoices.filter((i) => i.id !== invoiceId);
-  const totalRev = updatedInvoices.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
-
-  const updatedStore = {
-    ...store,
-    todayInvoices: updatedInvoices.length,
-    totalRevenue: totalRev,
-    invoices: updatedInvoices,
-    activities: [
-      {
-        time: "Just now",
-        text: `Invoice ${invoiceId} was removed from records.`,
-        tone: "rose",
-        iconName: "Trash2"
-      },
-      ...(store.activities || []).slice(0, 8)
-    ]
-  };
-
-  saveUserDashboardData(email, updatedStore);
-  return updatedStore;
-}
-
-export function clearAllUserInvoices(email) {
-  if (!email) return;
-  const store = getUserDashboardData(email);
-  const updatedStore = {
-    ...store,
-    todayInvoices: 0,
-    totalRevenue: 0,
-    invoices: [],
-    activities: [
-      {
-        time: "Just now",
-        text: `All stored invoices were cleared for ${email}.`,
-        tone: "amber",
-        iconName: "Trash2"
-      },
-      ...(store?.activities || []).slice(0, 8)
-    ]
-  };
-  saveUserDashboardData(email, updatedStore);
-  return updatedStore;
 }
 
 /* ---------------------------------------------------------------- */
 /*  DASHBOARD                                                         */
 /* ---------------------------------------------------------------- */
 
-function Dashboard({ onNavigate, onStage }) {
+function Dashboard({ onNavigate, onStage, setWorkflowResult }) {
   const { user: currentUser } = useAuth();
-  const [dashboardData, setDashboardData] = useState(() => getUserDashboardData(currentUser?.email));
-  const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [invoices, setInvoices] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
+  const [activities, setActivities] = useState([]);
+  const [loadingData, setLoadingData] = useState(true);
+
+  const refreshDashboard = async () => {
+    try {
+      const [invRes, anaRes] = await Promise.all([getInvoices(), getAnalytics()]);
+      setInvoices(invRes?.invoices || []);
+      setAnalytics(anaRes || null);
+      setActivities(anaRes?.recent_activities || []);
+    } catch (err) {
+      console.warn("Dashboard fetch error:", err.message);
+    } finally {
+      setLoadingData(false);
+    }
+  };
 
   useEffect(() => {
-    setDashboardData(getUserDashboardData(currentUser?.email));
-
-    function handleDataUpdate() {
-      setDashboardData(getUserDashboardData(currentUser?.email));
-    }
-
-    window.addEventListener("invoiceos_data_updated", handleDataUpdate);
-    return () => window.removeEventListener("invoiceos_data_updated", handleDataUpdate);
+    refreshDashboard();
+    const handleUpdate = () => refreshDashboard();
+    window.addEventListener("invoiceos_data_updated", handleUpdate);
+    return () => window.removeEventListener("invoiceos_data_updated", handleUpdate);
   }, [currentUser?.email]);
 
-  function handleDelete(id) {
-    if (currentUser?.email) {
-      removeProcessedInvoice(currentUser.email, id);
-      setDeleteConfirmId(null);
+  async function handleDelete(id) {
+    try {
+      await deleteInvoiceApi(id);
+      notifyActivityUpdated();
+      await refreshDashboard();
+    } catch (err) {
+      console.error("Failed to delete invoice:", err);
     }
   }
 
-  function handleClearAll() {
-    if (window.confirm(`Are you sure you want to remove all stored invoices for ${currentUser?.email}?`)) {
-      if (currentUser?.email) {
-        clearAllUserInvoices(currentUser.email);
-      }
+  async function handleClearAll() {
+    if (!window.confirm(`Are you sure you want to remove all stored invoices for ${currentUser?.email}?`)) return;
+    try {
+      await clearInvoicesApi();
+      notifyActivityUpdated();
+      await refreshDashboard();
+    } catch (err) {
+      console.error("Failed to clear invoices:", err);
     }
   }
 
-  const totalRevenueFormatted = dashboardData?.totalRevenue
-    ? `AED ${dashboardData.totalRevenue.toLocaleString()}`
-    : "AED 0";
+  async function handleClearActivities() {
+    try {
+      await clearActivitiesApi();
+      notifyActivityUpdated();
+      await refreshDashboard();
+    } catch (err) {
+      console.error("Failed to clear activities:", err);
+    }
+  }
+
+  const currency = analytics?.currency || "AED";
+  const totalRevenue = analytics?.total_revenue ?? invoices.reduce((acc, i) => acc + (Number(i.net_pay) || 0), 0);
+  const pendingCount = analytics?.pending ?? invoices.filter((i) => i.status !== "Dispatched").length;
+  const avgTrust = analytics?.avg_trust_score ?? 0;
+  const fraudAlerts = analytics?.fraud_alerts ?? 0;
 
   const liveStats = [
-    { label: "Today's Invoices", value: dashboardData?.todayInvoices || 0, delta: dashboardData?.todayInvoices ? `+${dashboardData.todayInvoices}` : "0", up: true, icon: FileText, tone: "violet" },
-    { label: "Pending", value: dashboardData?.pending || 0, delta: "0", up: true, icon: Clock, tone: "amber" },
-    { label: "Total Revenue", value: totalRevenueFormatted, delta: dashboardData?.totalRevenue ? "+100%" : "0%", up: true, icon: IndianRupee, tone: "emerald" },
-    { label: "AI Accuracy", value: `${dashboardData?.aiAccuracy || 98.2}%`, delta: "+0.6%", up: true, icon: Cpu, tone: "sky" },
-    { label: "Fraud Alerts", value: dashboardData?.fraudAlerts || 0, delta: "0", up: true, icon: ShieldAlert, tone: "rose" },
+    { label: "Total Invoices", value: invoices.length, delta: `${analytics?.today_invoices || 0} today`, up: true, icon: FileText, tone: "violet" },
+    { label: "Pending Dispatch", value: pendingCount, delta: pendingCount === 0 ? "All clear" : "Needs action", up: pendingCount === 0, icon: Clock, tone: "amber" },
+    { label: "Verified Revenue", value: `${currency} ${Number(totalRevenue).toLocaleString()}`, delta: `${analytics?.dispatched || 0} dispatched`, up: true, icon: IndianRupee, tone: "emerald" },
+    { label: "Avg Trust Score", value: avgTrust ? `${avgTrust}%` : "N/A", delta: `${analytics?.processing_time || "0s"} avg`, up: true, icon: Cpu, tone: "sky" },
+    { label: "Fraud Alerts", value: fraudAlerts, delta: `${analytics?.rejected_uploads || 0} rejected files`, up: fraudAlerts === 0, icon: ShieldAlert, tone: "rose" },
   ];
 
-  const trendData = (dashboardData?.revenueTrend && dashboardData.revenueTrend.some(d => d.value > 0))
-    ? dashboardData.revenueTrend
-    : [
-        { day: "Mon", value: 2.1 }, { day: "Tue", value: 2.6 }, { day: "Wed", value: 2.3 },
-        { day: "Thu", value: 3.1 }, { day: "Fri", value: 2.9 }, { day: "Sat", value: 1.8 },
-        { day: "Sun", value: (dashboardData?.totalRevenue ? Math.round((dashboardData.totalRevenue / 1000) * 10) / 10 : 2.4) },
-      ];
+  const trendData = (analytics?.recent_trend || []).map((t) => ({
+    day: t.label,
+    value: t.revenue,
+  }));
 
   return (
     <div className="space-y-6">
@@ -846,32 +806,31 @@ function Dashboard({ onNavigate, onStage }) {
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${t.bg}`}>
                   <s.icon className={`w-4 h-4 ${t.text}`} />
                 </div>
-                <span className={`flex items-center gap-1 text-xs font-semibold ${s.up ? "text-emerald-600" : "text-rose-500"}`}>
-                  {s.up ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                <span className={`text-[11px] font-semibold ${s.up ? "text-emerald-600" : "text-rose-500"}`}>
                   {s.delta}
                 </span>
               </div>
-              <p className="text-2xl font-bold text-slate-800">{s.value}</p>
+              <p className="text-xl font-bold text-slate-800 truncate">{s.value}</p>
               <p className="text-xs text-slate-400 mt-0.5">{s.label}</p>
             </Card>
           );
         })}
       </div>
 
-      {/* Processed Invoices Table (Permanent Record per User with Delete Support) */}
+      {/* Processed Invoices Table (SQLite Persisted per User) */}
       <Card className="p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div>
-            <Eyebrow>Permanent Account Records</Eyebrow>
+            <Eyebrow>SQLite Database Records</Eyebrow>
             <h3 className="text-base font-semibold text-slate-800">
               Processed Invoices &middot; <span className="text-violet-600 font-mono text-xs font-medium">{currentUser?.email}</span>
             </h3>
           </div>
           <div className="flex items-center gap-2">
             <Badge tone="emerald" icon={CheckCircle2}>
-              {dashboardData?.invoices?.length || 0} Invoices Stored
+              {invoices.length} Invoices Stored
             </Badge>
-            {dashboardData?.invoices?.length > 0 && (
+            {invoices.length > 0 && (
               <button
                 type="button"
                 onClick={handleClearAll}
@@ -884,32 +843,45 @@ function Dashboard({ onNavigate, onStage }) {
           </div>
         </div>
 
-        {dashboardData?.invoices?.length > 0 ? (
+        {loadingData ? (
+          <div className="text-center py-8 text-xs text-slate-400">Loading workspace records...</div>
+        ) : invoices.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-400 font-semibold uppercase tracking-wider">
                   <th className="py-2.5 px-3">Invoice ID</th>
-                  <th className="py-2.5 px-3">Employee</th>
+                  <th className="py-2.5 px-3">Resource / Vendor</th>
                   <th className="py-2.5 px-3">Client</th>
-                  <th className="py-2.5 px-3">Pay Period</th>
+                  <th className="py-2.5 px-3">Period / Date</th>
                   <th className="py-2.5 px-3">Amount</th>
+                  <th className="py-2.5 px-3">Approval</th>
                   <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Dispatched Recipient</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {dashboardData.invoices.map((inv) => (
+                {invoices.map((inv) => (
                   <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-3 font-mono font-bold text-violet-700">{inv.id}</td>
                     <td className="py-3 px-3">
-                      <div className="font-semibold text-slate-800">{inv.employee}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">{inv.empId}</div>
+                      <div className="font-semibold text-slate-800">{inv.employee_name || inv.vendor_name || "N/A"}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">{inv.employee_id || inv.document_type}</div>
                     </td>
-                    <td className="py-3 px-3 text-slate-800 font-medium">{inv.client}</td>
-                    <td className="py-3 px-3 text-slate-500">{inv.month} &middot; {inv.workingDays}d</td>
-                    <td className="py-3 px-3 font-bold text-slate-900">AED {Number(inv.amount).toLocaleString()}</td>
+                    <td className="py-3 px-3 text-slate-800 font-medium">{inv.client_name || "Unspecified"}</td>
+                    <td className="py-3 px-3 text-slate-500">{inv.period || "N/A"}</td>
+                    <td className="py-3 px-3 font-bold text-slate-900">{inv.currency || "AED"} {Number(inv.net_pay || 0).toLocaleString()}</td>
+                    <td className="py-3 px-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        inv.approval_decision === "approved"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : inv.approval_decision === "rejected"
+                          ? "bg-rose-50 text-rose-700 border border-rose-200"
+                          : "bg-amber-50 text-amber-700 border border-amber-200"
+                      }`}>
+                        {inv.approval_decision || "pending"}
+                      </span>
+                    </td>
                     <td className="py-3 px-3">
                       <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                         inv.status === "Dispatched" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-sky-50 text-sky-700 border border-sky-200"
@@ -917,11 +889,14 @@ function Dashboard({ onNavigate, onStage }) {
                         <Check className="w-3 h-3" /> {inv.status}
                       </span>
                     </td>
-                    <td className="py-3 px-3 font-mono text-slate-500 text-[11px] truncate max-w-[140px]">{inv.recipient}</td>
                     <td className="py-3 px-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => { onNavigate("pipeline"); onStage(6); }}
+                          onClick={() => {
+                            if (setWorkflowResult) setWorkflowResult(dbRowToWorkflow(inv));
+                            onNavigate("pipeline");
+                            onStage(6);
+                          }}
                           className="px-2.5 py-1 text-[11px] font-semibold text-violet-700 bg-violet-50 hover:bg-violet-100 rounded-lg transition-colors cursor-pointer"
                         >
                           View Invoice
@@ -929,7 +904,7 @@ function Dashboard({ onNavigate, onStage }) {
                         <button
                           onClick={() => handleDelete(inv.id)}
                           className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                          title="Delete from records"
+                          title="Delete from database"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -943,15 +918,15 @@ function Dashboard({ onNavigate, onStage }) {
         ) : (
           <div className="text-center py-8 px-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
             <FolderUp className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-700">No invoices in permanent records for {currentUser?.email}</p>
+            <p className="text-sm font-semibold text-slate-700">No invoices processed yet for {currentUser?.email}</p>
             <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-              Upload timesheets or documents to run through the AI pipeline. All processed invoices, revenue calculations, and audit logs will be permanently preserved under your email.
+              Upload a valid PDF, Excel/CSV, or scanned invoice/timesheet to run real extraction, validation, and fraud screening.
             </p>
             <button
               onClick={() => { onNavigate("pipeline"); onStage(0); }}
               className="mt-4 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-xl shadow-sm cursor-pointer transition-colors"
             >
-              Upload Timesheet Document
+              Upload Invoice / Timesheet
             </button>
           </div>
         )}
@@ -962,39 +937,44 @@ function Dashboard({ onNavigate, onStage }) {
         <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <Eyebrow>Processing Trend</Eyebrow>
-              <h3 className="text-base font-semibold text-slate-800">Weekly revenue processed</h3>
+              <Eyebrow>Verified Billing</Eyebrow>
+              <h3 className="text-base font-semibold text-slate-800">Processed Invoice Amounts ({currency})</h3>
             </div>
-            <Badge tone="emerald" icon={TrendingUp}>+8.2% vs last week</Badge>
+            <Badge tone="emerald" icon={TrendingUp}>{invoices.length} Records</Badge>
           </div>
-          <ResponsiveContainer width="100%" height={220}>
-            <AreaChart data={trendData}>
-              <defs>
-                <linearGradient id="rev" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#7c3aed" stopOpacity={0.35} />
-                  <stop offset="100%" stopColor="#7c3aed" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="day" tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 12, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <Tooltip formatter={(v) => [`\u20B9${v}k / AED`, "Revenue"]} />
-              <Area type="monotone" dataKey="value" stroke="#7c3aed" strokeWidth={2.5} fill="url(#rev)" />
-            </AreaChart>
-          </ResponsiveContainer>
+          {trendData.length > 0 ? (
+            <ResponsiveContainer width="100%" height={220}>
+              <AreaChart data={trendData}>
+                <defs>
+                  <linearGradient id="rev" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#7c3aed" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="#7c3aed" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <Tooltip formatter={(v) => [`${currency} ${Number(v).toLocaleString()}`, "Amount"]} />
+                <Area type="monotone" dataKey="value" stroke="#7c3aed" strokeWidth={2.5} fill="url(#rev)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[220px] flex items-center justify-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              Process at least one valid invoice to populate revenue chart.
+            </div>
+          )}
         </Card>
 
         <Card className="p-5">
           <Eyebrow>Live Quality</Eyebrow>
-          <h3 className="text-base font-semibold text-slate-800 mb-4">AI extraction accuracy</h3>
+          <h3 className="text-base font-semibold text-slate-800 mb-4">Average Trust Score</h3>
           <div className="flex justify-center">
-            <CircularScore value={dashboardData?.aiAccuracy || 98.2} label="across all pipeline agents" tone="sky" />
+            <CircularScore value={avgTrust} label="computed across verified runs" tone="sky" />
           </div>
-          <div className="mt-5 space-y-2">
-            <div className="flex justify-between text-xs text-slate-500"><span>Validation Agent</span><span className="font-semibold text-slate-700">98.4%</span></div>
-            <ProgressBar value={98.4} tone="sky" />
-            <div className="flex justify-between text-xs text-slate-500 mt-2"><span>Fraud Agent</span><span className="font-semibold text-slate-700">96.5%</span></div>
-            <ProgressBar value={96.5} tone="sky" />
+          <div className="mt-5 space-y-2 text-xs text-slate-500">
+            <div className="flex justify-between"><span>Valid Runs</span><span className="font-semibold text-slate-700">{invoices.length}</span></div>
+            <div className="flex justify-between"><span>Rejected Non-Invoice Files</span><span className="font-semibold text-rose-600">{analytics?.rejected_uploads || 0}</span></div>
+            <div className="flex justify-between"><span>Avg Processing Latency</span><span className="font-semibold text-slate-700">{analytics?.processing_time || "0s"}</span></div>
           </div>
         </Card>
       </div>
@@ -1002,24 +982,41 @@ function Dashboard({ onNavigate, onStage }) {
       {/* Activity Feed & Quick Actions */}
       <div className="grid lg:grid-cols-3 gap-5">
         <Card className="p-5 lg:col-span-2">
-          <Eyebrow>Audit Trail</Eyebrow>
-          <h3 className="text-base font-semibold text-slate-800 mb-4">Recent activity</h3>
-          <div className="space-y-4">
-            {(dashboardData?.activities && dashboardData.activities.length > 0 ? dashboardData.activities : RECENT_ACTIVITY).map((a, i) => {
-              const t = TONE[a.tone] || TONE.violet;
-              return (
-                <div key={i} className="flex items-start gap-3">
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${t.bg}`}>
-                    <CheckCircle2 className={`w-4 h-4 ${t.text}`} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm text-slate-700">{a.text}</p>
-                    <p className="text-xs text-slate-400">{a.time}</p>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <div>
+              <Eyebrow>Audit Trail</Eyebrow>
+              <h3 className="text-base font-semibold text-slate-800">Recent Activity</h3>
+            </div>
+            {activities.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearActivities}
+                className="text-[11px] font-medium text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+              >
+                Clear log
+              </button>
+            )}
           </div>
+          {activities.length > 0 ? (
+            <div className="space-y-4">
+              {activities.map((a, i) => {
+                const t = TONE[a.tone] || TONE.violet;
+                return (
+                  <div key={a.id || i} className="flex items-start gap-3">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${t.bg}`}>
+                      <CheckCircle2 className={`w-4 h-4 ${t.text}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm text-slate-700">{a.text}</p>
+                      <p className="text-xs text-slate-400">{formatActivityTime(a.created_at || a.time)}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 py-4">No recent activity yet. Actions you perform (uploads, approvals, dispatches, deletions) will appear here.</p>
+          )}
         </Card>
 
         <Card className="p-5">
@@ -1027,15 +1024,32 @@ function Dashboard({ onNavigate, onStage }) {
           <h3 className="text-base font-semibold text-slate-800 mb-4">Quick actions</h3>
           <div className="space-y-2.5">
             {[
-              { label: "Upload new document", icon: FolderUp, action: () => { onNavigate("pipeline"); onStage(0); } },
-              { label: "Review pending approvals", icon: ClipboardCheck, action: () => { onNavigate("pipeline"); onStage(7); } },
-              { label: "Open fraud queue", icon: ShieldAlert, action: () => { onNavigate("pipeline"); onStage(5); } },
-              { label: "View analytics", icon: BarChart3, action: () => onNavigate("analytics") },
+              { label: "Upload new invoice / timesheet", icon: FolderUp, action: () => { onNavigate("pipeline"); onStage(0); } },
+              {
+                label: "Review pending approvals",
+                icon: ClipboardCheck,
+                action: () => {
+                  const pendingInv = invoices.find((i) => i.approval_decision !== "approved") || invoices[0];
+                  if (pendingInv && setWorkflowResult) setWorkflowResult(dbRowToWorkflow(pendingInv));
+                  onNavigate("pipeline");
+                  onStage(7);
+                },
+              },
+              {
+                label: "Open fraud detection",
+                icon: ShieldAlert,
+                action: () => {
+                  if (invoices[0] && setWorkflowResult) setWorkflowResult(dbRowToWorkflow(invoices[0]));
+                  onNavigate("pipeline");
+                  onStage(5);
+                },
+              },
+              { label: "View live analytics", icon: BarChart3, action: () => onNavigate("analytics") },
             ].map((q) => (
               <button
                 key={q.label}
                 onClick={q.action}
-                className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-slate-200 hover:border-violet-300 hover:bg-violet-50 transition-colors group"
+                className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl border border-slate-200 hover:border-violet-300 hover:bg-violet-50 transition-colors group cursor-pointer"
               >
                 <span className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
                   <q.icon className="w-4 h-4 text-slate-400 group-hover:text-violet-600" />
@@ -1147,9 +1161,11 @@ function UploadStage({
   const [dragOver, setDragOver] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStatus, setProcessStatus] = useState("");
+  const [uploadError, setUploadError] = useState(null);
 
   function handleFile(file) {
     if (!file) return;
+    setUploadError(null);
     const previewUrl = file.type?.startsWith("image/") ? URL.createObjectURL(file) : null;
     setUploadedFile({
       file,
@@ -1168,202 +1184,61 @@ function UploadStage({
     }
   }
 
-  function handleSampleSelect() {
-    const sampleBlob = new Blob(
-      ["Emp ID,Full Name,Email,Client Code,Client Name,Job Title,Department,Pay Period,Working Days,OT Hours,OT Amount,Net Pay\nEMP10001,Carlos Smith,carlos@emiratessteel.ae,CL001,Emirates Steel Industries LLC,Senior Field Engineer,Operations,June 2026,24,2,650,18500\n"],
-      { type: "text/csv" }
-    );
-    const sampleFile = new File([sampleBlob], "timesheet_june2026_sample.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-
-    setUploadedFile({
-      file: sampleFile,
-      name: "timesheet_june2026_sample.xlsx",
-      size: 42300,
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      kind: "spreadsheet",
-      previewUrl: null
-    });
-  }
-
   const handleSubmitToIntake = async () => {
-    if (!uploadedFile) return;
+    if (!uploadedFile?.file) {
+      setUploadError("Please select a real invoice or timesheet file from your computer.");
+      return;
+    }
 
     setIsProcessing(true);
+    setUploadError(null);
     setProcessStatus("Uploading document to Intake Agent...");
 
     try {
-      let result = null;
-
-      // Try backend upload if real file object is present
-      if (uploadedFile.file) {
-        try {
-          const uploadRes = await uploadFile(uploadedFile.file);
-          if (uploadRes && uploadRes.file_path) {
-            setProcessStatus("Triggering multi-agent AI pipeline...");
-            result = await processInvoice(uploadRes.filename, uploadRes.file_path);
-          }
-        } catch (backendErr) {
-          console.warn("Backend pipeline offline, switching to simulated AI processing:", backendErr.message);
-        }
+      const uploadRes = await uploadFile(uploadedFile.file);
+      if (!uploadRes?.file_path) {
+        throw new Error("Server did not return a stored file path.");
       }
 
-      // If backend was not reached or returned incomplete data, build high-fidelity parsed workflow
-      if (!result || !result.workflow) {
-        // Small simulated AI latency
-        await new Promise((r) => setTimeout(r, 600));
+      setProcessStatus("Validating document & running multi-agent analysis...");
+      const result = await processInvoice(uploadRes.filename, uploadRes.file_path);
 
-        const fileName = uploadedFile.name || "monthly_timesheet.pdf";
-        const docType = uploadedFile.kind === "spreadsheet" ? "Spreadsheet" : uploadedFile.kind === "pdf" ? "PDF" : uploadedFile.kind === "image" ? "Image / Handwritten" : "Email";
-
-        let empName = "Arjun Mehta";
-        let empId = "EMP-2291";
-        let clientName = "Nova Retail Pvt Ltd";
-        let clientCode = "CL-EMP2";
-        let month = "August 2026";
-        let department = "POS Migration";
-        let workingDays = 21;
-        let otHours = 5.5;
-        let otAmount = 330;
-        let netPay = 17130;
-        let email = "arjun.mehta@novaretail.com";
-
-        if (uploadedFile.file) {
-          try {
-            const text = await uploadedFile.file.text();
-            const nameM = text.match(/(?:Employee\s*Name|Name)\s*[:\n\r]+\s*([^\n\r]+)/i);
-            const idM = text.match(/(?:Employee\s*ID|Emp\s*ID|ID)\s*[:\n\r]+\s*([A-Za-z0-9_-]+)/i);
-            const clientM = text.match(/(?:Client\s*Name|Client|Company)\s*[:\n\r]+\s*([^\n\r]+)/i);
-            const monthM = text.match(/(?:Month|Period)\s*[:\n\r]+\s*([^\n\r]+)/i);
-            const projM = text.match(/(?:Project|Department|Dept|Role)\s*[:\n\r]+\s*([^\n\r]+)/i);
-            const hoursM = text.match(/(?:Grand\s*Total|Total\s*Hours|Total)\s*[:\s(Month)]*\s*\n?([0-9.]+)/i);
-
-            if (nameM && nameM[1].trim().length > 1) empName = nameM[1].trim();
-            if (idM && idM[1].trim().length > 1) empId = idM[1].trim();
-            if (clientM && clientM[1].trim().length > 1) clientName = clientM[1].trim();
-            if (monthM && monthM[1].trim().length > 1) month = monthM[1].trim();
-            if (projM && projM[1].trim().length > 1) department = projM[1].trim();
-            if (hoursM) {
-              const h = parseFloat(hoursM[1]);
-              otHours = Math.max(0, h - (workingDays * 7.0));
-              otAmount = Math.round(otHours * 60);
-              netPay = (workingDays * 800) + otAmount;
-            }
-            email = `${empName.toLowerCase().replace(/[^a-z]/g, ".")}@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10)}.com`;
-            clientCode = `CL-${empId.slice(0, 4)}`;
-          } catch (readErr) {
-            console.warn("Client-side text extract warning:", readErr);
-          }
-        }
-
-        const rawText = `[OCR SCAN STREAM] Source: ${fileName}\n[CLASSIFICATION] ${docType} (Confidence: 97.4%)\n--------------------------------------------------\n>> Header: TIMESHEET & PAYROLL INTAKE\n>> Employee: ${empName} [ID: ${empId}]\n>> Client: ${clientName} [Code: ${clientCode}]\n>> Job Title / Dept: ${department}\n>> Pay Period: ${month}\n>> Working Days: ${workingDays} days accounted\n>> Overtime Hours: ${otHours} hrs (Rate: 1.5x Base)\n>> Overtime Amount: AED ${otAmount}\n>> Net Payable: AED ${netPay.toLocaleString()}\n>> Email: ${email}\n>> Status: 100% Extracted Successfully`;
-
-        result = {
-          status: "completed",
-          workflow: {
-            intake: {
-              agent: "Intake Agent",
-              status: "completed",
-              document_type: docType,
-              confidence: 97,
-              raw_text: rawText,
-              extracted_json: {
-                employee_name: empName,
-                employee_id: empId,
-                email: email,
-                client_code: clientCode,
-                client_name: clientName,
-                job_title: department,
-                department: department,
-                month: month,
-                working_days: workingDays,
-                overtime_hours: otHours,
-                ot_amount: otAmount,
-                net_pay: netPay,
-                currency: "AED",
-                status: "Extracted Successfully"
-              }
-            },
-            validation: {
-              agent: "Validation Agent",
-              status: "Passed (100% Policy Match)",
-              confidence: 98.2,
-              issues: []
-            },
-            reasoning: {
-              agent: "Reasoning Agent",
-              summary: `${empName}'s timesheet matches standard payroll schedules. ${workingDays} working days are accounted for with pre-approved ${otHours}h overtime.`,
-              trust_score: 96
-            },
-            autoresolve: {
-              agent: "Auto Resolve Agent",
-              unresolved: [],
-              resolved_count: 1,
-              status: "clean"
-            },
-            fraud: {
-              agent: "Fraud Detection Agent",
-              fraud_risk: "LOW",
-              risk_score: 4,
-              flags: []
-            },
-            invoice: {
-              agent: "Invoice Generator Agent",
-              invoice_id: `INV-2026-${empId.replace(/[^0-9]/g, "").slice(0, 4) || "2291"}`,
-              amount: netPay.toLocaleString(),
-              invoice_file: `generated_invoices/invoice_${empId}_${month.replace(/\s/g, "")}.pdf`,
-              status: "Generated"
-            },
-            approval: {
-              agent: "Approval Agent",
-              decision: "approved",
-              recommended_by: "AI Reasoning Pipeline",
-              confidence: 97
-            }
-          }
-        };
+      if (!result?.workflow?.intake?.is_valid_document) {
+        const msg = result?.workflow?.intake?.rejection_reason || "Document failed invoice/timesheet validation.";
+        setWorkflowResult(null);
+        setUploadError(msg);
+        notifyActivityUpdated();
+        setIsProcessing(false);
+        return;
       }
 
-      // Record invoice into current logged-in user's permanent dashboard store
-      const extracted = result?.workflow?.intake?.extracted_json || {};
-      const invInfo = result?.workflow?.invoice || {};
-      const empNameFinal = extracted.employee_name || "Arjun Mehta";
-      const empIdFinal = extracted.employee_id || "EMP-2291";
-      const clientNameFinal = extracted.client_name || "Nova Retail Pvt Ltd";
-      const monthFinal = extracted.month || "August 2026";
-      const netPayFinal = extracted.net_pay || 17130;
-      const invIdFinal = invInfo.invoice_id || `INV-2026-${empIdFinal.replace(/[^0-9]/g, "").slice(0, 4) || "2291"}`;
-
-      if (currentUser?.email) {
-        recordProcessedInvoice(currentUser.email, {
-          id: invIdFinal,
-          employee: empNameFinal,
-          empId: empIdFinal,
-          client: clientNameFinal,
-          month: monthFinal,
-          amount: netPayFinal,
-          workingDays: extracted.working_days || 21,
-          overtimeHours: extracted.overtime_hours || 5.5,
-          status: "Processed",
-          recipient: extracted.email || `billing@${clientNameFinal.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10)}.com`
-        });
-      }
-
+      notifyActivityUpdated();
       setWorkflowResult(result);
       setIsProcessing(false);
-      onStage(1); // Proceed to Intake Agent (Stage 1)
-    } catch (err) {
-      console.error("Pipeline submission error:", err);
-      setIsProcessing(false);
       onStage(1);
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      const errMsg = typeof detail === "string"
+        ? detail
+        : detail?.message
+        ? detail.message
+        : err?.code === "ERR_NETWORK"
+        ? "Cannot reach backend server at http://127.0.0.1:8000. Please ensure the FastAPI server is running."
+        : err?.message || "Document validation failed.";
+
+      setWorkflowResult(null);
+      setUploadError(errMsg);
+      notifyActivityUpdated();
+      setIsProcessing(false);
     }
   };
 
   return (
     <div>
-      <SectionHeading title="Document intake" subtitle="Drop a timesheet to start the pipeline" icon={FolderUp} />
+      <SectionHeading title="Document Intake" subtitle="Upload a valid Tax Invoice or Timesheet document for real extraction & analysis" icon={FolderUp} />
 
       <div
-        onClick={() => openPicker(".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.csv,.eml,.msg")}
+        onClick={() => openPicker(".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.xlsx,.xls,.csv,.eml,.msg,.txt")}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]); }}
@@ -1372,8 +1247,8 @@ function UploadStage({
         }`}
       >
         <Upload className="w-8 h-8 text-violet-400 mb-3" />
-        <p className="text-sm font-medium text-slate-700">Drag and drop a file here</p>
-        <p className="text-xs text-slate-400 mt-1">or click to browse from your computer</p>
+        <p className="text-sm font-medium text-slate-700">Drag and drop an invoice or timesheet here</p>
+        <p className="text-xs text-slate-400 mt-1">PDF, Excel/CSV, Scanned Image, or Text/EML (non-invoice files are automatically rejected)</p>
         <input
           ref={inputRef}
           type="file"
@@ -1406,23 +1281,29 @@ function UploadStage({
             </div>
             <div className="min-w-0">
               <p className="text-sm font-medium text-slate-700 truncate">{uploadedFile.name}</p>
-              <p className="text-xs text-slate-400">{formatSize(uploadedFile.size)} &middot; ready to submit</p>
+              <p className="text-xs text-slate-400">{formatSize(uploadedFile.size)} &middot; ready to validate &amp; extract</p>
             </div>
           </div>
-          <button onClick={() => setUploadedFile(null)} className="text-xs font-medium text-slate-400 hover:text-rose-500 shrink-0 ml-3 cursor-pointer">
+          <button
+            onClick={() => { setUploadedFile(null); setUploadError(null); }}
+            className="text-xs font-medium text-slate-400 hover:text-rose-500 shrink-0 ml-3 cursor-pointer"
+          >
             Remove
           </button>
         </div>
       ) : (
         <div className="mt-5 flex items-center justify-between bg-slate-50 rounded-xl p-3.5 border border-dashed border-slate-200">
-          <p className="text-xs text-slate-400">No file selected yet</p>
-          <button
-            type="button"
-            onClick={handleSampleSelect}
-            className="text-xs font-medium text-violet-600 hover:text-violet-800 cursor-pointer"
-          >
-            Use a sample file instead
-          </button>
+          <p className="text-xs text-slate-400">No document selected. Upload a genuine invoice or timesheet to begin.</p>
+        </div>
+      )}
+
+      {uploadError && (
+        <div className="mt-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 animate-fadeIn">
+          <FileX2 className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold text-rose-900">Document Rejected by Intake Extractor</p>
+            <p className="text-rose-700 mt-0.5 leading-relaxed">{uploadError}</p>
+          </div>
         </div>
       )}
 
@@ -1446,11 +1327,11 @@ function UploadStage({
         {isProcessing ? (
           <>
             <RotateCw className="w-4 h-4 animate-spin" />
-            <span>Processing Timesheet...</span>
+            <span>Validating &amp; Extracting...</span>
           </>
         ) : (
           <>
-            <span>Submit to Intake Agent</span>
+            <span>Validate &amp; Extract Document</span>
             <ArrowRight className="w-4 h-4" />
           </>
         )}
@@ -1459,44 +1340,20 @@ function UploadStage({
   );
 }
 
-function IntakeStage({
-    uploadedFile,
-    onStage,
-    workflowResult
-}) {
-  const { user: currentUser } = useAuth();
-  const latestStored = getUserDashboardData(currentUser?.email)?.invoices?.[0];
-
+function IntakeStage({ uploadedFile, onStage, workflowResult }) {
   const intakeData = workflowResult?.workflow?.intake;
-  const extracted = intakeData?.extracted_json || (latestStored ? {
-    employee_name: latestStored.employee,
-    employee_id: latestStored.empId,
-    client_name: latestStored.client,
-    client_code: `CL-${String(latestStored.empId || "EMP").slice(0, 4).toUpperCase()}`,
-    job_title: "Consulting & Operations",
-    department: "Engineering & Operations",
-    email: latestStored.recipient || "employee@company.com",
-    working_days: latestStored.workingDays || 21,
-    overtime_hours: latestStored.overtimeHours || 5.5,
-    ot_amount: Math.round((latestStored.overtimeHours || 5.5) * 60),
-    net_pay: latestStored.amount || 17130,
-    month: latestStored.month || "August 2026",
-    status: "Extracted Successfully"
-  } : null);
+  const extracted = intakeData?.extracted_json;
+  const rawText = intakeData?.raw_text || "";
 
-  const rawText = intakeData?.raw_text || (extracted ? (
-    `[OCR SCAN STREAM] Source: ${uploadedFile?.name || "timesheet_document.pdf"}\n>> Recognized Header: MONTHLY TIMESHEET INTAKE\n>> Employee Record: ${extracted.employee_name} [ID: ${extracted.employee_id}]\n>> Client Account: ${extracted.client_name} [Code: ${extracted.client_code || "CL-001"}]\n>> Department / Project: ${extracted.department || "Operations"}\n>> Billing Cycle: ${extracted.month || "Current Period"}\n>> Working Days: ${extracted.working_days || 21} days accounted\n>> Overtime Hours: ${extracted.overtime_hours || 0} hrs\n>> Net Payable Amount: AED ${Number(extracted.net_pay || 0).toLocaleString()}\n>> OCR Status: COMPLETE [Confidence: 98.4%]`
-  ) : "");
-
-  if (!extracted && !uploadedFile) {
+  if (!extracted) {
     return (
       <div className="space-y-5">
-        <SectionHeading title="Intake Agent" subtitle="Reads, classifies, and structures the raw document" icon={Inbox} />
+        <SectionHeading title="Intake Agent" subtitle="Reads, classifies, and structures valid invoice & timesheet documents" icon={Inbox} />
         <Card className="p-8 text-center bg-slate-50 border-dashed border-slate-200">
           <FolderUp className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-          <h4 className="text-base font-bold text-slate-800">Awaiting Document Upload</h4>
+          <h4 className="text-base font-bold text-slate-800">No Validated Document Loaded</h4>
           <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-4">
-            Upload a timesheet (PDF, Excel, CSV, Image) in the Upload stage. The Intake Agent will extract real employee names, hours, client details, and net pay.
+            Upload a valid PDF, Excel/CSV, Image, or Text invoice/timesheet in the Upload stage to extract real fields.
           </p>
           <button
             onClick={() => onStage(0)}
@@ -1509,20 +1366,22 @@ function IntakeStage({
     );
   }
 
+  const currency = extracted.currency || "AED";
+  const lineItems = extracted.line_items || [];
+
   return (
     <div className="space-y-5">
-      <SectionHeading title="Intake Agent" subtitle="Reads, classifies, and structures the raw document" icon={Inbox} />
+      <SectionHeading title="Intake Agent" subtitle="Reads, validates, and structures real fields from your document" icon={Inbox} />
 
-      {/* Top Status & Classification Banner */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card className="p-4 flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
             <FileText className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs text-slate-400">Document Type</p>
+            <p className="text-xs text-slate-400">Classification</p>
             <p className="text-sm font-bold text-slate-800 truncate">
-              {intakeData?.document_type || "Timesheet Document"}
+              {intakeData?.document_category || extracted.document_category || intakeData?.document_type}
             </p>
           </div>
         </Card>
@@ -1532,78 +1391,63 @@ function IntakeStage({
             <CheckCircle2 className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs text-slate-400">Intake Status</p>
-            <p className="text-sm font-bold text-emerald-600">
-              {extracted?.status || "Extracted Successfully"}
-            </p>
+            <p className="text-xs text-slate-400">Document Validity</p>
+            <p className="text-sm font-bold text-emerald-600">Valid Invoice / Timesheet</p>
           </div>
         </Card>
 
         <Card className="p-4">
           <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="text-slate-400">Extraction Confidence</span>
-            <span className="font-bold text-violet-700">{intakeData?.confidence || 98}%</span>
+            <span className="text-slate-400">Field Completeness Score</span>
+            <span className="font-bold text-violet-700">{intakeData?.confidence || 0}%</span>
           </div>
-          <ProgressBar value={intakeData?.confidence || 98} tone="violet" />
+          <ProgressBar value={intakeData?.confidence || 0} tone="violet" />
         </Card>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Column: Original Document */}
+        {/* Left Column: Document & Real Extracted Text Stream */}
         <div className="lg:col-span-5 space-y-4">
           <Card className="p-4">
             <div className="flex items-center justify-between mb-3">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Original Document</p>
-              {uploadedFile && (
-                <span className="text-[11px] text-slate-400">{formatSize(uploadedFile.size)}</span>
-              )}
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Source Document</p>
+              {uploadedFile && <span className="text-[11px] text-slate-400">{formatSize(uploadedFile.size)}</span>}
             </div>
-
             {uploadedFile ? (
-              <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 min-h-[220px] flex flex-col items-center justify-center overflow-hidden">
+              <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 min-h-[180px] flex flex-col items-center justify-center overflow-hidden">
                 {uploadedFile.kind === "image" && uploadedFile.previewUrl ? (
                   <img src={uploadedFile.previewUrl} alt={uploadedFile.name} className="max-h-56 max-w-full object-contain rounded-lg shadow-sm" />
                 ) : (
-                  <div className="flex flex-col items-center gap-2.5 text-center p-4">
+                  <div className="flex flex-col items-center gap-2 text-center p-4">
                     <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-600 flex items-center justify-center shadow-sm">
                       {(() => { const K = KIND_ICON[uploadedFile.kind] || FileText; return <K className="w-6 h-6" />; })()}
                     </div>
-                    <div>
-                      <p className="text-sm font-semibold text-slate-800 break-all">{uploadedFile.name}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">{intakeData?.document_type || "Timesheet Document"}</p>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 mt-1">
-                      <Check className="w-3 h-3" /> Read by Intake Agent
+                    <p className="text-sm font-semibold text-slate-800 break-all">{uploadedFile.name}</p>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                      <Check className="w-3 h-3" /> Verified {intakeData?.document_type}
                     </span>
                   </div>
                 )}
               </div>
             ) : (
-              <div className="bg-slate-50 rounded-xl border border-dashed border-slate-200 h-44 flex flex-col items-center justify-center gap-2 text-center p-4">
-                <ScanLine className="w-6 h-6 text-slate-300" />
-                <p className="text-xs text-slate-400">Document loaded from recent account record.</p>
-                <button onClick={() => onStage(0)} className="text-xs font-medium text-violet-600 hover:text-violet-800">
-                  Upload New Document
-                </button>
+              <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 text-center text-xs text-slate-500">
+                Loaded from database record: <strong>{extracted.source_file || "Stored Document"}</strong>
               </div>
             )}
           </Card>
 
-          {/* OCR Scanned Text Stream */}
           <Card className="p-4">
             <div className="flex items-center justify-between mb-2.5">
               <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                 <ScanLine className="w-3.5 h-3.5 text-violet-500" />
-                OCR Text Stream
+                Extracted Text / OCR Stream
               </p>
-              <span className="text-[10px] font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded">98.2% Match</span>
+              <span className="text-[10px] font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
+                {(extracted.matched_keywords || []).length} signals
+              </span>
             </div>
-            <div className="bg-slate-900 text-slate-200 rounded-xl p-3.5 font-mono text-[11px] leading-relaxed max-h-48 overflow-y-auto selection:bg-violet-600 selection:text-white">
-              <pre className="whitespace-pre-wrap font-mono">
-                {rawText || (
-                  `[OCR SCAN STREAM] Source: ${uploadedFile?.name || "document.pdf"}\n>> Employee: ${extracted?.employee_name} [ID: ${extracted?.employee_id}]\n>> Client: ${extracted?.client_name}\n>> Period: ${extracted?.month}\n>> Working Days: ${extracted?.working_days} days | OT: ${extracted?.overtime_hours} hrs\n>> Net Pay: AED ${Number(extracted?.net_pay || 0).toLocaleString()}\n>> Status: Extracted Successfully`
-                )}
-              </pre>
+            <div className="bg-slate-900 text-slate-200 rounded-xl p-3.5 font-mono text-[11px] leading-relaxed max-h-60 overflow-y-auto">
+              <pre className="whitespace-pre-wrap font-mono">{rawText || "Loaded from persisted database record."}</pre>
             </div>
           </Card>
         </div>
@@ -1613,87 +1457,103 @@ function IntakeStage({
           <Card className="p-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <div>
-                <h4 className="text-sm font-bold text-slate-800">Extracted Employee & Payroll Details</h4>
-                <p className="text-xs text-slate-400">Structured data normalized from original document</p>
+                <h4 className="text-sm font-bold text-slate-800">Extracted Structured Fields</h4>
+                <p className="text-xs text-slate-400">Parsed directly from document contents</p>
               </div>
-              <Badge tone="emerald" icon={CheckCircle2}>Verified</Badge>
+              <Badge tone="emerald" icon={CheckCircle2}>Extracted</Badge>
             </div>
 
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50/70 rounded-xl border border-slate-100">
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Employee Full Name</p>
+                  <p className="text-[11px] font-medium text-slate-400">Employee / Vendor</p>
                   <p className="text-sm font-bold text-slate-800 mt-0.5">
-                    {extracted?.employee_name || "Employee"}
+                    {extracted.employee_name || extracted.vendor_name || "Not specified"}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Employee ID</p>
+                  <p className="text-[11px] font-medium text-slate-400">Invoice # / Employee ID</p>
                   <p className="text-sm font-bold text-violet-700 mt-0.5 font-mono">
-                    {extracted?.employee_id || "EMP-001"}
+                    {extracted.invoice_number || extracted.employee_id || "Not specified"}
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50/70 rounded-xl border border-slate-100">
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Client / Organization</p>
+                  <p className="text-[11px] font-medium text-slate-400">Client / Billed To</p>
                   <p className="text-sm font-semibold text-slate-800 mt-0.5">
-                    {extracted?.client_name || "Client Organization"}
+                    {extracted.client_name || "Not specified"}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] font-medium text-slate-400">Client Code</p>
                   <p className="text-sm font-semibold text-slate-700 mt-0.5 font-mono">
-                    {extracted?.client_code || "CL-001"}
+                    {extracted.client_code || "Not specified"}
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-50/70 rounded-xl border border-slate-100">
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Department / Role</p>
+                  <p className="text-[11px] font-medium text-slate-400">Department / Scope</p>
                   <p className="text-sm font-medium text-slate-800 mt-0.5">
-                    {extracted?.job_title ? `${extracted.job_title} (${extracted?.department || "Operations"})` : (extracted?.department || "Consulting & Engineering")}
+                    {extracted.department || extracted.job_title || "Not specified"}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Work Email</p>
+                  <p className="text-[11px] font-medium text-slate-400">Extracted Email</p>
                   <p className="text-sm font-medium text-slate-700 mt-0.5 truncate font-mono text-xs">
-                    {extracted?.email || "employee@company.com"}
+                    {extracted.email || "Not present in document"}
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 p-3 bg-violet-50/50 rounded-xl border border-violet-100">
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500">Working Days</p>
-                  <p className="text-base font-bold text-slate-800 mt-0.5">
-                    {extracted?.working_days || 0} <span className="text-xs font-normal text-slate-500">days</span>
-                  </p>
+              {(extracted.working_days != null || extracted.overtime_hours != null || extracted.total_hours != null) && (
+                <div className="grid grid-cols-3 gap-2.5 p-3 bg-violet-50/50 rounded-xl border border-violet-100">
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500">Working Days / Hours</p>
+                    <p className="text-base font-bold text-slate-800 mt-0.5">
+                      {extracted.working_days != null ? `${extracted.working_days} days` : `${extracted.total_hours || 0} hrs`}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500">Overtime Hours</p>
+                    <p className="text-base font-bold text-slate-800 mt-0.5">
+                      {extracted.overtime_hours ?? 0} <span className="text-xs font-normal text-slate-500">hrs</span>
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium text-slate-500">OT / Tax Amount</p>
+                    <p className="text-base font-bold text-violet-700 mt-0.5">
+                      {currency} {Number(extracted.ot_amount || extracted.tax_amount || 0).toLocaleString()}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500">Overtime Hours</p>
-                  <p className="text-base font-bold text-slate-800 mt-0.5">
-                    {extracted?.overtime_hours || 0} <span className="text-xs font-normal text-slate-500">hrs</span>
-                  </p>
+              )}
+
+              {lineItems.length > 0 && (
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                  <p className="font-semibold text-slate-600 mb-2">Extracted Line Items ({lineItems.length})</p>
+                  <div className="space-y-1">
+                    {lineItems.map((li, i) => (
+                      <div key={i} className="flex justify-between text-slate-700">
+                        <span className="truncate pr-3">{li.description} ({li.quantity} x {li.unit_rate})</span>
+                        <span className="font-mono font-semibold shrink-0">{currency} {Number(li.amount).toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500">OT Amount</p>
-                  <p className="text-base font-bold text-violet-700 mt-0.5">
-                    AED {Number(extracted?.ot_amount || 0).toLocaleString()}
-                  </p>
-                </div>
-              </div>
+              )}
 
               <div className="flex items-center justify-between p-3.5 bg-slate-900 text-white rounded-xl shadow-sm">
                 <div>
-                  <p className="text-[11px] text-slate-400 uppercase tracking-wider">Total Net Payable</p>
-                  <p className="text-xs text-slate-400 mt-0.5">Billing Period: {extracted?.month || "Current Period"}</p>
+                  <p className="text-[11px] text-slate-400 uppercase tracking-wider">Extracted Net / Total Amount</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Period / Date: {extracted.month || extracted.invoice_date || "Not specified"}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-xl font-extrabold text-white">
-                    AED {Number(extracted?.net_pay || 0).toLocaleString()}
+                    {extracted.net_pay != null ? `${currency} ${Number(extracted.net_pay).toLocaleString()}` : "Hours Only"}
                   </p>
                   <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-500/30">
                     Ready for Validation
@@ -1710,27 +1570,71 @@ function IntakeStage({
 
 function ValidationStage({ workflowResult }) {
   const validation = workflowResult?.workflow?.validation;
+  const checks = validation?.checks || [];
+  const issues = validation?.issues || [];
+  const warnings = validation?.warnings || [];
+
+  if (!validation) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-500">
+        No validation run available yet. Upload and extract a valid document first.
+      </div>
+    );
+  }
+
+  const isPassed = validation.status === "passed";
+
   return (
-    <div>
-      <SectionHeading title="Validation Agent" subtitle="Cross-checks the record against payroll and policy" icon={CheckCircle2} tone="emerald" />
-      <Card className="p-4">
-        <Field label="Employee found" value="Matched" tone="emerald" icon={Users} />
-        <Field label="Payroll match" value="Matched" tone="emerald" icon={Wallet} />
-        <Field label="Business rules" value="3/3 passed" tone="emerald" icon={ClipboardCheck} />
-        <Field label="GST" value="18% applied" tone="slate" icon={Building2} />
-        <Field label="Working days" value="22 of 22" tone="emerald" icon={Calendar} />
-        <Field label="Leave" value="1 day (approved)" tone="slate" icon={Clock} />
+    <div className="space-y-4">
+      <SectionHeading title="Validation Agent" subtitle="Real field verification, arithmetic reconciliation, policy limits & duplicate checks" icon={CheckCircle2} tone={isPassed ? "emerald" : "amber"} />
+
+      <Card className="p-4 divide-y divide-slate-100">
+        {checks.map((c) => (
+          <div key={c.key || c.label} className="py-3 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              {c.status === "Passed" ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : c.status === "Warning" ? (
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+              ) : (
+                <X className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <div>
+                <p className="text-xs font-semibold text-slate-800">{c.label}</p>
+                <p className="text-xs text-slate-500">{c.detail}</p>
+              </div>
+            </div>
+            <Badge tone={c.tone || "slate"}>{c.status}</Badge>
+          </div>
+        ))}
       </Card>
-      <div className="mt-4 flex items-center justify-between bg-emerald-50 border border-emerald-100 rounded-xl px-4 py-3.5">
+
+      {issues.length > 0 && (
+        <Card className="p-4 bg-rose-50 border-rose-200">
+          <p className="text-xs font-bold text-rose-800 uppercase mb-1.5">Validation Failures ({issues.length})</p>
+          <ul className="space-y-1 text-xs text-rose-700 list-disc pl-4">
+            {issues.map((iss, i) => <li key={i}>{iss}</li>)}
+          </ul>
+        </Card>
+      )}
+
+      {warnings.length > 0 && (
+        <Card className="p-4 bg-amber-50 border-amber-200">
+          <p className="text-xs font-bold text-amber-800 uppercase mb-1.5">Warnings ({warnings.length})</p>
+          <ul className="space-y-1 text-xs text-amber-700 list-disc pl-4">
+            {warnings.map((w, i) => <li key={i}>{w}</li>)}
+          </ul>
+        </Card>
+      )}
+
+      <div className={`flex items-center justify-between rounded-xl px-4 py-3.5 border ${isPassed ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-amber-50 border-amber-200 text-amber-800"}`}>
         <div className="flex items-center gap-2.5">
-          <ShieldCheck className="w-5 h-5 text-emerald-600" />
-          <span className="text-sm font-semibold text-emerald-700">
-  Validation result: {validation?.status || "Pending"}
-</span>
+          <ShieldCheck className="w-5 h-5 shrink-0" />
+          <span className="text-sm font-semibold">
+            Validation result: {isPassed ? "Passed" : "Needs Review"} ({validation.passed_count}/{validation.total_checks} checks passed)
+          </span>
         </div>
-        <span className="text-xs text-emerald-600">
-  Confidence: {validation?.confidence || 0}%
-</span>
+        <span className="text-xs font-bold">Confidence: {validation.confidence ?? 0}%</span>
       </div>
     </div>
   );
@@ -1739,131 +1643,150 @@ function ValidationStage({ workflowResult }) {
 function ReasoningStage({ workflowResult }) {
   const [tab, setTab] = useState("approved");
   const reasoning = workflowResult?.workflow?.reasoning;
+
+  if (!reasoning) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-500">
+        No reasoning analysis available yet. Process a valid document first.
+      </div>
+    );
+  }
+
+  const approvedReasons = reasoning.approved_reasons || [];
+  const riskReasons = reasoning.risk_reasons || [];
+
   return (
     <div>
-      <SectionHeading title="Reasoning Agent" subtitle="Explains the decision in plain language" icon={Brain} tone="sky" />
+      <SectionHeading title="Reasoning Agent" subtitle="Evidence-based explanation computed from extracted data & checks" icon={Brain} tone="sky" />
       <div className="grid sm:grid-cols-3 gap-4 mb-4">
-        <Card className="p-4 sm:col-span-2">
+        <Card className="p-4 sm:col-span-2 flex flex-col justify-center">
+          <div className="flex items-center gap-2 mb-2">
+            <Badge tone={reasoning.decision === "Safe to Proceed" ? "emerald" : reasoning.decision === "Proceed with Caution" ? "amber" : "rose"}>
+              {reasoning.decision}
+            </Badge>
+          </div>
           <p className="text-sm text-slate-700 leading-relaxed">
-  {reasoning?.summary || "No reasoning summary available yet."}
-</p>
-          <p className="text-sm text-slate-700 leading-relaxed">
-            Rohan's May timesheet matches payroll records exactly, all 22 working days are accounted
-            for, and the single leave day was pre-approved. No anomalies were found against the last
-            6 months of history.
+            {reasoning.explanation || reasoning.summary}
           </p>
         </Card>
         <Card className="p-4 flex flex-col items-center justify-center">
-          <CircularScore value={reasoning?.trust_score || 0} label="Trust score" tone="sky" />
+          <CircularScore value={reasoning.trust_score ?? 0} label="Computed Trust Score" tone="sky" />
         </Card>
       </div>
 
       <Card className="p-4">
         <div className="flex gap-2 mb-3">
-          <button onClick={() => setTab("approved")} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${tab === "approved" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-500"}`}>Why approved</button>
-          <button onClick={() => setTab("rejected")} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${tab === "rejected" ? "bg-rose-600 text-white" : "bg-slate-100 text-slate-500"}`}>Why it could be rejected</button>
+          <button
+            onClick={() => setTab("approved")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${tab === "approved" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-500"}`}
+          >
+            Passed Evidence ({approvedReasons.length})
+          </button>
+          <button
+            onClick={() => setTab("rejected")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${tab === "rejected" ? "bg-rose-600 text-white" : "bg-slate-100 text-slate-500"}`}
+          >
+            Risks &amp; Warnings ({riskReasons.length})
+          </button>
         </div>
-        {tab === "approved" ? (
-          <ul className="space-y-2 text-sm text-slate-600">
-            <li className="flex gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />Working days match the payroll calendar exactly</li>
-            <li className="flex gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />Leave was logged and pre-approved by the manager</li>
-            <li className="flex gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />No overlap with duplicate submissions this period</li>
-          </ul>
-        ) : (
-          <ul className="space-y-2 text-sm text-slate-600">
-            <li className="flex gap-2"><X className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />Overtime hours would need a manager note if they exceeded 8</li>
-            <li className="flex gap-2"><X className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />A mismatch with biometric logs would trigger a hold</li>
-          </ul>
-        )}
-      </Card>
 
-      <Card className="p-4 mt-4">
-        <p className="text-xs font-semibold text-slate-500 mb-3">Historical comparison (trust score, last 6 cycles)</p>
-        <ResponsiveContainer width="100%" height={120}>
-          <LineChart data={[{ m: "Dec", v: 88 }, { m: "Jan", v: 90 }, { m: "Feb", v: 89 }, { m: "Mar", v: 93 }, { m: "Apr", v: 91 }, { m: "May", v: 92 }]}>
-            <XAxis dataKey="m" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-            <YAxis hide domain={[80, 100]} />
-            <Tooltip />
-            <Line type="monotone" dataKey="v" stroke="#0284c7" strokeWidth={2.5} dot={false} />
-          </LineChart>
-        </ResponsiveContainer>
+        {tab === "approved" ? (
+          approvedReasons.length > 0 ? (
+            <ul className="space-y-2 text-sm text-slate-600">
+              {approvedReasons.map((r, i) => (
+                <li key={i} className="flex gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />{r}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-slate-400">No passed verification checks recorded.</p>
+          )
+        ) : (
+          riskReasons.length > 0 ? (
+            <ul className="space-y-2 text-sm text-slate-600">
+              {riskReasons.map((r, i) => (
+                <li key={i} className="flex gap-2"><X className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />{r}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-emerald-700 font-medium">No validation issues, warnings, or fraud flags detected on this document.</p>
+          )
+        )}
       </Card>
     </div>
   );
 }
 
-  function AutoResolveStage({ workflowResult }) {
-    const autoResolve = workflowResult?.workflow?.autoresolve;
-    const [fixed, setFixed] = useState(false);
-    const [retrying, setRetrying] = useState(false);
-    const [retryCount, setRetryCount] = useState(0);
-    const [escalated, setEscalated] = useState(false);
-    const locked = fixed || escalated;
+function AutoResolveStage({ workflowResult, onStage }) {
+  const autoResolve = workflowResult?.workflow?.autoresolve;
+  const [escalated, setEscalated] = useState(false);
 
-    function handleRetry() {
-      setRetrying(true);
-      setTimeout(() => {
-        setRetrying(false);
-        setRetryCount((c) => c + 1);
-      }, 900);
-    }
+  if (!autoResolve) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-500">
+        No auto-resolve run available yet. Process a valid document first.
+      </div>
+    );
+  }
+
+  const resolved = autoResolve.resolved || [];
+  const unresolved = autoResolve.unresolved || [];
 
   return (
-    <div>
-      <SectionHeading title="Auto Resolve Agent" subtitle="Catches small problems before they reach a human" icon={RotateCw} tone="amber" />
-      <Card className="p-4 mb-4">
-        <p className="text-xs font-semibold text-slate-500 mb-3">Detected problems</p>
-        <div className="flex items-start gap-2.5 text-sm text-slate-700 bg-amber-50 border border-amber-100 rounded-lg p-3">
-          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-          {autoResolve?.unresolved?.length > 0
-  ? autoResolve.unresolved.join(", ")
-  : "No unresolved issues found."
-}
-        </div>
+    <div className="space-y-4">
+      <SectionHeading title="Auto Resolve Agent" subtitle="Normalizes deterministic fields and isolates issues needing human review" icon={RotateCw} tone="amber" />
+
+      <Card className="p-4">
+        <p className="text-xs font-semibold text-slate-500 mb-2">Automatically Resolved Fields ({resolved.length})</p>
+        {resolved.length > 0 ? (
+          <ul className="space-y-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-100 rounded-lg p-3">
+            {resolved.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-2">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span><strong>{item.issue}:</strong> {item.resolution}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-lg p-3">
+            No missing deterministic fields needed normalization.
+          </p>
+        )}
       </Card>
-      <Card className="p-4 mb-4">
-        <p className="text-xs font-semibold text-slate-500 mb-3">Suggested fix</p>
-        <p className="text-sm text-slate-600">
-          Infer punch-out from the standard 9-hour shift pattern observed across the last 30 days, and
-          flag the entry as system-estimated.
-        </p>
+
+      <Card className="p-4">
+        <p className="text-xs font-semibold text-slate-500 mb-2">Unresolved Issues Requiring Human Review ({unresolved.length})</p>
+        {unresolved.length > 0 ? (
+          <div className="space-y-2 bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900">
+            {unresolved.map((u, idx) => (
+              <div key={idx} className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{u}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg p-3 font-medium">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            All checks clean — zero unresolved discrepancies remaining.
+          </div>
+        )}
       </Card>
-      <div className="grid grid-cols-3 gap-3">
-        <button
-          onClick={() => setFixed(true)}
-          disabled={locked}
-          className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-semibold py-2.5 rounded-xl transition-colors"
-        >
-          <Sparkles className="w-4 h-4" /> Auto fix
-        </button>
-        <button
-          onClick={handleRetry}
-          disabled={locked || retrying}
-          className="flex items-center justify-center gap-1.5 border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-semibold py-2.5 rounded-xl transition-colors"
-        >
-          <RotateCw className={`w-4 h-4 ${retrying ? "animate-spin" : ""}`} /> {retrying ? "Retrying" : "Retry"}
-        </button>
-        <button
-          onClick={() => setEscalated(true)}
-          disabled={locked}
-          className="flex items-center justify-center gap-1.5 border border-slate-200 text-rose-600 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-semibold py-2.5 rounded-xl transition-colors"
-        >
-          <AlertTriangle className="w-4 h-4" /> Escalate
-        </button>
-      </div>
-      {retryCount > 0 && !locked && (
-        <div className="mt-4 flex items-center gap-2.5 bg-sky-50 border border-sky-100 rounded-xl px-4 py-3 text-sm font-medium text-sky-700">
-          <RotateCw className="w-4 h-4" /> Retry #{retryCount}: detection re-ran, the same issue was found again. Auto Fix is recommended.
-        </div>
-      )}
-      {fixed && (
-        <div className="mt-4 flex items-center gap-2.5 bg-emerald-50 border border-emerald-100 rounded-xl px-4 py-3 text-sm font-medium text-emerald-700">
-          <Check className="w-4 h-4" /> Fixed automatically &mdash; punch-out estimated at 6:42 PM
-        </div>
-      )}
-      {escalated && (
-        <div className="mt-4 flex items-center gap-2.5 bg-rose-50 border border-rose-100 rounded-xl px-4 py-3 text-sm font-medium text-rose-700">
-          <AlertTriangle className="w-4 h-4" /> Escalated to a manager &mdash; ticket #ESC-4471 created, Priya Nair notified.
+
+      {unresolved.length > 0 && (
+        <div className="flex gap-3">
+          <button
+            onClick={() => setEscalated(true)}
+            disabled={escalated}
+            className="flex-1 flex items-center justify-center gap-1.5 border border-rose-200 text-rose-700 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-xs font-semibold py-2.5 rounded-xl transition-colors cursor-pointer"
+          >
+            <AlertTriangle className="w-4 h-4" /> {escalated ? "Flagged for Manager Review" : "Flag for Manager Review"}
+          </button>
+          <button
+            onClick={() => onStage && onStage(0)}
+            className="flex-1 flex items-center justify-center gap-1.5 border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold py-2.5 rounded-xl transition-colors cursor-pointer"
+          >
+            <RotateCw className="w-4 h-4" /> Re-upload Corrected Document
+          </button>
         </div>
       )}
     </div>
@@ -1871,67 +1794,109 @@ function ReasoningStage({ workflowResult }) {
 }
 
 function FraudStage({ workflowResult }) {
-  const fraud = workflowResult?.workflow?.fraud;  
+  const fraud = workflowResult?.workflow?.fraud;
+
+  if (!fraud) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-500">
+        No fraud screening results available yet. Process a valid document first.
+      </div>
+    );
+  }
+
+  const checks = fraud.checks || [];
+  const flags = fraud.flags || [];
+
   return (
-    <div>
-      <SectionHeading title="Fraud Detection Agent" subtitle="Screens for patterns that look like abuse" icon={ShieldAlert} tone="rose" />
-      <div className="grid sm:grid-cols-3 gap-4 mb-4">
+    <div className="space-y-4">
+      <SectionHeading title="Fraud Detection Agent" subtitle="Database duplicate screening, arithmetic tampering, and time-anomaly detection" icon={ShieldAlert} tone="rose" />
+      <div className="grid sm:grid-cols-3 gap-4">
         <Card className="p-4 flex flex-col items-center justify-center">
           <CircularScore
-  value={fraud?.risk_score || 0}
-  label={`Fraud risk: ${fraud?.fraud_risk || "UNKNOWN"}`}
-  tone={fraud?.fraud_risk === "HIGH" ? "rose" : fraud?.fraud_risk === "MEDIUM" ? "amber" : "emerald"}
-/>
+            value={fraud.risk_score ?? 0}
+            label={`Fraud risk: ${fraud.fraud_risk || "LOW"}`}
+            tone={fraud.fraud_risk === "HIGH" ? "rose" : fraud.fraud_risk === "MEDIUM" ? "amber" : "emerald"}
+          />
         </Card>
         <Card className="p-4 sm:col-span-2">
-
-  <Field
-    label="Duplicate claims"
-    value={fraud?.flags?.includes("Duplicate Claim") ? "Found" : "None found"}
-    tone={fraud?.flags?.includes("Duplicate Claim") ? "rose" : "emerald"}
-    icon={FileCheck2}
-  />
-
-  <Field
-    label="Impossible hours"
-    value={fraud?.flags?.includes("Impossible Hours") ? "Detected" : "None found"}
-    tone={fraud?.flags?.includes("Impossible Hours") ? "rose" : "emerald"}
-    icon={Clock}
-  />
-
-  <Field
-    label="Ghost employee check"
-    value={fraud?.fraud_risk === "LOW" ? "Verified active" : "Needs Review"}
-    tone={fraud?.fraud_risk === "LOW" ? "emerald" : "amber"}
-    icon={Users}
-  />
-
-</Card>
+          {checks.map((c, idx) => (
+            <Field
+              key={idx}
+              label={c.label}
+              value={c.value}
+              tone={c.tone || "slate"}
+              icon={c.tone === "rose" ? AlertTriangle : FileCheck2}
+            />
+          ))}
+        </Card>
       </div>
-      <Card className="p-4">
-        <p className="text-xs font-semibold text-slate-500 mb-3">Risk graph &mdash; flagged invoices per month</p>
-        <ResponsiveContainer width="100%" height={140}>
-          <BarChart data={MONTHLY_TREND}>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-            <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-            <YAxis hide />
-            <Tooltip />
-            <Bar dataKey="fraud" radius={[6, 6, 0, 0]} fill="#e11d48" />
-          </BarChart>
-        </ResponsiveContainer>
-      </Card>
+
+      {flags.length > 0 && (
+        <Card className="p-4 bg-rose-50 border-rose-200">
+          <p className="text-xs font-bold text-rose-800 uppercase mb-1.5">Triggered Fraud Flags ({flags.length})</p>
+          <ul className="space-y-1 text-xs text-rose-700 list-disc pl-4">
+            {flags.map((f, idx) => <li key={idx}>{f}</li>)}
+          </ul>
+        </Card>
+      )}
     </div>
   );
 }
 
-function InvoiceStage({ workflowResult, setWorkflowResult }) {
+function InvoiceStage({ workflowResult, setWorkflowResult, onStage }) {
   const { user: currentUser } = useAuth();
   const [format, setFormat] = useState(workflowResult?.workflow?.invoice?.selected_format || "PDF");
   const [erpTab, setErpTab] = useState("json");
   const [copied, setCopied] = useState(false);
-  const [synced, setSynced] = useState(false);
 
-  function handleSelectFormat(newFmt) {
+  const invoice = workflowResult?.workflow?.invoice;
+  const employee = workflowResult?.workflow?.intake?.extracted_json;
+
+  if (!employee || !invoice) {
+    return (
+      <div className="space-y-5">
+        <SectionHeading title="Invoice Generator Agent" subtitle="Builds, converts, and formats the verified invoice for dispatch" icon={FileText} />
+        <Card className="p-8 text-center bg-slate-50 border-dashed border-slate-200">
+          <FileText className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+          <h4 className="text-base font-bold text-slate-800">No Active Invoice Generated</h4>
+          <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-4">
+            Upload and validate a real invoice or timesheet document first, or open an existing invoice from the Dashboard.
+          </p>
+          {onStage && (
+            <button
+              onClick={() => onStage(0)}
+              className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-xl shadow-sm cursor-pointer transition-colors"
+            >
+              Go to Upload Stage
+            </button>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  const empName = employee.employee_name || employee.vendor_name || "Primary Resource";
+  const empId = employee.employee_id || employee.invoice_number || "N/A";
+  const clientName = employee.client_name || "Unspecified Client";
+  const clientCode = employee.client_code || "N/A";
+  const month = employee.month || employee.invoice_date || "Current Period";
+  const issueDate = employee.invoice_date || new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  const dueDate = employee.due_date || "Net 30 Days";
+  const department = employee.department || employee.job_title || "Services";
+  const currency = invoice.currency || employee.currency || "AED";
+  const netPayNum = Number(invoice.net_pay ?? employee.net_pay ?? 0);
+  const totalAmount = netPayNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const invoiceId = invoice.invoice_id;
+  const lineItems = (invoice.line_items && invoice.line_items.length > 0)
+    ? invoice.line_items
+    : [{ item: 1, description: `${department} (${month}) - ${empName}`, qty: "1", unit_rate: netPayNum, amount: netPayNum }];
+
+  const clientBillingEmail = employee.client_email || "";
+  const employeeEmail = employee.email || "";
+  const senderEmail = currentUser?.email || "";
+  const senderName = currentUser?.name || "Billing Authority";
+
+  async function handleSelectFormat(newFmt) {
     setFormat(newFmt);
     if (setWorkflowResult) {
       setWorkflowResult((prev) => ({
@@ -1945,53 +1910,38 @@ function InvoiceStage({ workflowResult, setWorkflowResult }) {
         }
       }));
     }
+    if (invoiceId) {
+      try {
+        await updateInvoiceApi(invoiceId, { selected_format: newFmt });
+      } catch (e) {
+        console.warn("Format persist notice:", e.message);
+      }
+    }
   }
 
-  const invoice = workflowResult?.workflow?.invoice;
-  const employee = workflowResult?.workflow?.intake?.extracted_json;
-  const latestStored = getUserDashboardData(currentUser?.email)?.invoices?.[0];
-
-  const empName = employee?.employee_name || latestStored?.employee || "Employee Record";
-  const empId = employee?.employee_id || latestStored?.empId || "EMP-001";
-  const clientName = employee?.client_name || latestStored?.client || "Client Organization";
-  const clientCode = employee?.client_code || (latestStored?.empId ? `CL-${String(latestStored.empId).slice(0, 4).toUpperCase()}` : "CL-001");
-  const month = employee?.month || latestStored?.month || "Current Period";
-  const department = employee?.department || employee?.job_title || "Consulting & Operations";
-  const workingDays = employee?.working_days || latestStored?.workingDays || 21;
-  const overtimeHours = employee?.overtime_hours || latestStored?.overtimeHours || 0;
-  const otAmount = employee?.ot_amount || Math.round((overtimeHours || 0) * 60);
-  const totalAmount = invoice?.amount || (typeof employee?.net_pay === "number" ? employee.net_pay.toLocaleString() : (employee?.net_pay || (latestStored?.amount ? latestStored.amount.toLocaleString() : "0")));
-  const invoiceId = invoice?.invoice_id || (latestStored?.id ? latestStored.id : `INV-2026-${String(empId).replace(/[^0-9]/g, "").slice(0, 4) || "001"}`);
-  
-  // Explicit routing: Client is primary TO, Employee is CC, Signed-in User is Sender
-  const clientBillingEmail = `billing@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10) || "client"}.com`;
-  const employeeEmail = employee?.email || `${empName.toLowerCase().replace(/[^a-z]/g, ".")}@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10) || "company"}.com`;
-  const senderEmail = currentUser?.email || "billing@company.com";
-  const senderName = currentUser?.name || "Billing Authority";
-
-  // Standard regular base calc
-  const baseTotal = workingDays * 800;
-
-  // Copy helper
   const handleCopy = (text) => {
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // CSV download helper
+  const buildCsvString = () => {
+    const header = `Item,Description,Quantity,Unit Rate (${currency}),Amount (${currency})\n`;
+    const rows = lineItems.map((li, i) => `${li.item || i + 1},"${String(li.description).replace(/"/g, '""')}",${li.qty},${Number(li.unit_rate || 0).toFixed(2)},${Number(li.amount || 0).toFixed(2)}`).join("\n");
+    return `${header}${rows}\nTotal,,,,${netPayNum.toFixed(2)}\n`;
+  };
+
   const handleDownloadCsv = () => {
-    const csvContent = `data:text/csv;charset=utf-8,Item,GL Account,Cost Center,Description,Quantity,Unit Rate (AED),Amount (AED),Tax Code\n1,4100-CONSULTING,CC-POS-MIG,"Standard Consulting Services (${month}) - ${empName}",${workingDays} Days,800.00,${baseTotal}.00,VAT_ZERO\n2,4110-OVERTIME,CC-POS-MIG,"Approved Overtime (1.5x) - ${empName}",${overtimeHours} Hrs,60.00,${otAmount}.00,VAT_ZERO\nTotal,,,,,,${totalAmount},`;
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob([buildCsvString()], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Invoice_${invoiceId}_${month.replace(/\s+/g, "_")}.csv`);
+    link.href = url;
+    link.download = `Invoice_${invoiceId}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  // JSON download helper
   const handleDownloadJson = (data, filename) => {
     const blob = new Blob([typeof data === "string" ? data : JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -2003,122 +1953,61 @@ function InvoiceStage({ workflowResult, setWorkflowResult }) {
     document.body.removeChild(link);
   };
 
-  // PDF Print / Download trigger
-  const handlePrintPdf = () => {
-    window.print();
-  };
-
-  // ERP JSON payload
-  const erpPayload = {
+  const erpPayload = invoice.formats?.erp_payload || {
     DocumentHeader: {
       DocumentType: "ACCREC_INV",
       InvoiceNumber: invoiceId,
-      CompanyCode: "AE01",
       BusinessPartner: clientCode,
       CustomerName: clientName,
-      PostingDate: "2026-08-15",
-      DocumentDate: "2026-08-15",
-      Currency: "AED",
-      TotalGrossAmount: typeof employee?.net_pay === "number" ? employee.net_pay : 17130,
-      TotalNetAmount: typeof employee?.net_pay === "number" ? employee.net_pay : 17130,
-      PaymentTerms: "NET30"
+      DocumentDate: issueDate,
+      Currency: currency,
+      TotalNetAmount: netPayNum,
     },
-    LineItems: [
-      {
-        ItemNumber: 1,
-        GLAccount: "4100-CONSULTING-REV",
-        CostCenter: "CC-POS-MIG",
-        Description: `${month} Standard Consulting Services - ${empName}`,
-        Quantity: workingDays,
-        UnitOfMeasure: "DAY",
-        UnitPrice: 800.00,
-        NetAmount: baseTotal,
-        TaxCode: "VAT_ZERO"
-      },
-      {
-        ItemNumber: 2,
-        GLAccount: "4110-OVERTIME-REV",
-        CostCenter: "CC-POS-MIG",
-        Description: `${month} Approved Overtime (1.5x) - ${empName}`,
-        Quantity: overtimeHours,
-        UnitOfMeasure: "HR",
-        UnitPrice: 60.00,
-        NetAmount: otAmount,
-        TaxCode: "VAT_ZERO"
-      }
-    ]
+    LineItems: lineItems.map((li, i) => ({
+      ItemNumber: li.item || i + 1,
+      Description: li.description,
+      Quantity: li.qty,
+      UnitPrice: Number(li.unit_rate || 0),
+      NetAmount: Number(li.amount || 0),
+    })),
   };
 
-  // EDI XML representation
   const ediXml = `<?xml version="1.0" encoding="UTF-8"?>
 <InvoiceTransaction xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">
   <ID>${invoiceId}</ID>
-  <IssueDate>2026-08-15</IssueDate>
-  <InvoiceTypeCode>380</InvoiceTypeCode>
-  <DocumentCurrencyCode>AED</DocumentCurrencyCode>
-  <AccountingSupplierParty>
-    <PartyName>InvoiceOS Enterprise Cloud</PartyName>
-    <CompanyID>AE01</CompanyID>
-  </AccountingSupplierParty>
+  <IssueDate>${issueDate}</IssueDate>
+  <DocumentCurrencyCode>${currency}</DocumentCurrencyCode>
   <AccountingCustomerParty>
     <PartyName>${clientName}</PartyName>
     <AccountID>${clientCode}</AccountID>
   </AccountingCustomerParty>
-  <InvoiceLine>
-    <ID>1</ID>
-    <InvoicedQuantity unitCode="DAY">${workingDays}</InvoicedQuantity>
-    <LineExtensionAmount currencyID="AED">${baseTotal}.00</LineExtensionAmount>
-    <Item>
-      <Description>${month} Standard Services - ${empName}</Description>
-    </Item>
-    <Price><PriceAmount currencyID="AED">800.00</PriceAmount></Price>
-  </InvoiceLine>
-  <InvoiceLine>
-    <ID>2</ID>
-    <InvoicedQuantity unitCode="HUR">${overtimeHours}</InvoicedQuantity>
-    <LineExtensionAmount currencyID="AED">${otAmount}.00</LineExtensionAmount>
-    <Item>
-      <Description>${month} Overtime Hours - ${empName}</Description>
-    </Item>
-    <Price><PriceAmount currencyID="AED">60.00</PriceAmount></Price>
-  </InvoiceLine>
+${lineItems.map((li, idx) => `  <InvoiceLine>
+    <ID>${li.item || idx + 1}</ID>
+    <InvoicedQuantity>${li.qty}</InvoicedQuantity>
+    <LineExtensionAmount currencyID="${currency}">${Number(li.amount || 0).toFixed(2)}</LineExtensionAmount>
+    <Item><Description>${li.description}</Description></Item>
+  </InvoiceLine>`).join("\n")}
   <LegalMonetaryTotal>
-    <PayableAmount currencyID="AED">${totalAmount}</PayableAmount>
+    <PayableAmount currencyID="${currency}">${netPayNum.toFixed(2)}</PayableAmount>
   </LegalMonetaryTotal>
 </InvoiceTransaction>`;
 
-  const emailSubject = `Invoice ${invoiceId} - ${month} Timesheet & Billing - ${clientName}`;
+  const emailSubject = `Invoice ${invoiceId} - ${month} - ${clientName}`;
+  const lineSummary = lineItems.map((li) => `• ${li.description} (${li.qty}): ${currency} ${Number(li.amount || 0).toLocaleString()}`).join("\n");
   const emailBody = `Dear Accounts Payable Team at ${clientName},
 
-Please find attached the official invoice ${invoiceId} for timesheet services rendered by working employee ${empName} (${empId}) during ${month}.
+Please find attached official invoice ${invoiceId} for ${empName} (${empId}) covering ${month}.
 
 Billing Summary:
-• Working Employee: ${empName} (${empId})
-• Role / Project: ${department}
-• Standard Working Days: ${workingDays} Days @ AED 800.00/day
-• Approved Overtime Hours: ${overtimeHours} Hours @ AED 60.00/hr (AED ${otAmount})
-• Total Net Amount Due: AED ${totalAmount}
+${lineSummary}
+• Total Net Amount Due: ${currency} ${totalAmount}
 
-Attached Documents:
-1. ${invoiceId}.pdf (Official Tax Invoice)
-2. Timesheet_Ledger_${invoiceId}.xlsx (Line Item Audit Breakdown)
-
-Routing Information:
-• Primary Recipient: ${clientBillingEmail} (Accounts Payable)
-• CC Copy: ${employeeEmail} (Working Employee)
-• Issued by: ${senderName} (${senderEmail})
-
-Payment Terms: Net 30 days from date of issue.
-Bank Details: Standard Chartered Bank UAE | IBAN: AE070331234567890123456
-
-Best regards,
-${senderName}
-InvoiceOS Operations & Billing
-${senderEmail}`;
+Issued by: ${senderName} (${senderEmail})
+InvoiceOS Operations`;
 
   return (
     <div className="space-y-5">
-      <SectionHeading title="Invoice Generator Agent" subtitle="Builds, converts, and formats the final invoice for dispatch" icon={FileText} />
+      <SectionHeading title="Invoice Generator Agent" subtitle="Converts real extracted document fields into dispatch-ready formats" icon={FileText} />
 
       {/* Format Switcher Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -2157,109 +2046,91 @@ ${senderEmail}`;
               <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center font-bold text-xs">PDF</div>
               <div>
                 <h4 className="text-sm font-bold text-slate-800">PDF Tax Invoice Document</h4>
-                <p className="text-xs text-slate-400">Ready for client dispatch & compliance archiving</p>
+                <p className="text-xs text-slate-400">Built directly from extracted document values</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <button
-                onClick={handlePrintPdf}
+                onClick={() => window.print()}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" /> Print
               </button>
-              <button
-                onClick={handlePrintPdf}
+              <a
+                href={`http://127.0.0.1:8000/generated_invoices/${invoiceId}.pdf`}
+                target="_blank"
+                rel="noreferrer"
                 className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-700 rounded-lg shadow-sm transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" /> Download PDF
-              </button>
+              </a>
             </div>
           </div>
 
-          {/* Printable Invoice Container */}
           <div className="p-6 bg-slate-50/50 rounded-xl border border-slate-200 text-slate-800 space-y-6">
-            {/* Header */}
             <div className="flex justify-between items-start">
               <div>
                 <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded bg-violet-600 text-white flex items-center justify-center font-bold text-xs">OS</div>
+                  <InvoiceOSLogo className="w-7 h-7 shrink-0" />
                   <span className="font-extrabold text-base tracking-tight text-slate-900">INVOICEOS PLATFORM</span>
                 </div>
-                <p className="text-xs text-slate-400 mt-1">Enterprise Automated Billing System</p>
-                <p className="text-xs text-slate-400">Dubai Internet City, Building 4, UAE</p>
+                <p className="text-xs text-slate-400 mt-1">{currentUser?.company || "Enterprise Billing"}</p>
               </div>
               <div className="text-right">
                 <span className="inline-block px-2.5 py-1 text-xs font-bold uppercase rounded bg-violet-100 text-violet-700">Tax Invoice</span>
                 <p className="text-sm font-bold text-slate-900 mt-1 font-mono">{invoiceId}</p>
-                <p className="text-xs text-slate-500">Date: August 15, 2026</p>
-                <p className="text-xs text-slate-500">Due Date: September 15, 2026</p>
+                <p className="text-xs text-slate-500">Date: {issueDate}</p>
+                <p className="text-xs text-slate-500">Due: {dueDate}</p>
               </div>
             </div>
 
-            {/* Bill To Info */}
             <div className="grid grid-cols-2 gap-4 p-3.5 bg-white rounded-lg border border-slate-200 text-xs">
               <div>
-                <p className="font-semibold text-slate-400 uppercase tracking-wider text-[10px]">Billed To (Client Accounts Payable)</p>
+                <p className="font-semibold text-slate-400 uppercase tracking-wider text-[10px]">Billed To (Client)</p>
                 <p className="font-bold text-slate-800 text-sm mt-0.5">{clientName}</p>
                 <p className="text-slate-500">Client Code: <span className="font-mono">{clientCode}</span></p>
-                <p className="text-slate-500">Billing Email: {clientBillingEmail}</p>
+                {clientBillingEmail && <p className="text-slate-500">Email: {clientBillingEmail}</p>}
               </div>
               <div>
-                <p className="font-semibold text-slate-400 uppercase tracking-wider text-[10px]">Working Employee & Period</p>
+                <p className="font-semibold text-slate-400 uppercase tracking-wider text-[10px]">Resource / Vendor &amp; Period</p>
                 <p className="font-bold text-slate-800 text-sm mt-0.5">{empName} ({empId})</p>
-                <p className="text-slate-500">Employee Email: {employeeEmail}</p>
-                <p className="text-slate-500">Project / Dept: {department}</p>
+                {employeeEmail && <p className="text-slate-500">Email: {employeeEmail}</p>}
+                <p className="text-slate-500">Scope: {department} &middot; {month}</p>
               </div>
             </div>
 
-            {/* Line Items Table */}
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-100 text-slate-600 font-semibold">
                     <th className="py-2.5 px-3">Item</th>
                     <th className="py-2.5 px-3">Description</th>
-                    <th className="py-2.5 px-3 text-center">Qty / Days</th>
-                    <th className="py-2.5 px-3 text-right">Unit Rate (AED)</th>
-                    <th className="py-2.5 px-3 text-right">Amount (AED)</th>
+                    <th className="py-2.5 px-3 text-center">Qty</th>
+                    <th className="py-2.5 px-3 text-right">Unit Rate ({currency})</th>
+                    <th className="py-2.5 px-3 text-right">Amount ({currency})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  <tr>
-                    <td className="py-3 px-3 font-mono text-slate-400">01</td>
-                    <td className="py-3 px-3 font-medium text-slate-800">
-                      Standard Consulting & Engineering Services
-                      <p className="text-[11px] text-slate-400">Regular shift hours worked by {empName} in {month}</p>
-                    </td>
-                    <td className="py-3 px-3 text-center font-medium">{workingDays} Days</td>
-                    <td className="py-3 px-3 text-right font-mono">800.00</td>
-                    <td className="py-3 px-3 text-right font-bold text-slate-800 font-mono">AED {baseTotal.toLocaleString()}.00</td>
-                  </tr>
-                  <tr>
-                    <td className="py-3 px-3 font-mono text-slate-400">02</td>
-                    <td className="py-3 px-3 font-medium text-slate-800">
-                      Approved Overtime Compensation (1.5x Rate)
-                      <p className="text-[11px] text-slate-400">Authorized project extra hours</p>
-                    </td>
-                    <td className="py-3 px-3 text-center font-medium">{overtimeHours} Hrs</td>
-                    <td className="py-3 px-3 text-right font-mono">60.00</td>
-                    <td className="py-3 px-3 text-right font-bold text-slate-800 font-mono">AED {otAmount.toLocaleString()}.00</td>
-                  </tr>
+                  {lineItems.map((li, idx) => (
+                    <tr key={idx}>
+                      <td className="py-3 px-3 font-mono text-slate-400">{String(li.item || idx + 1).padStart(2, "0")}</td>
+                      <td className="py-3 px-3 font-medium text-slate-800">{li.description}</td>
+                      <td className="py-3 px-3 text-center font-medium">{li.qty}</td>
+                      <td className="py-3 px-3 text-right font-mono">{li.unit_rate ? Number(li.unit_rate).toFixed(2) : "-"}</td>
+                      <td className="py-3 px-3 text-right font-bold text-slate-800 font-mono">{currency} {Number(li.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
 
-            {/* Total Block */}
             <div className="flex justify-between items-center pt-3 border-t border-slate-200">
               <div className="text-xs text-slate-500">
                 <p className="font-semibold text-slate-700">Issued by: {senderName} ({senderEmail})</p>
-                <p>Standard Chartered Bank UAE &middot; SWIFT: SCBLAEAD</p>
-                <p className="font-mono text-[11px]">IBAN: AE070331234567890123456</p>
               </div>
               <div className="text-right">
                 <p className="text-xs text-slate-400 uppercase tracking-wider">Total Amount Due</p>
-                <p className="text-2xl font-extrabold text-violet-700 font-mono">AED {totalAmount}</p>
-                <span className="text-[10px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">VAT Reverse Charge (0%)</span>
+                <p className="text-2xl font-extrabold text-violet-700 font-mono">{currency} {totalAmount}</p>
               </div>
             </div>
           </div>
@@ -2271,15 +2142,15 @@ ${senderEmail}`;
         <Card className="p-6 border border-slate-200 shadow-sm bg-white animate-fadeIn">
           <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-5">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs">XLSX</div>
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs">CSV</div>
               <div>
-                <h4 className="text-sm font-bold text-slate-800">Excel Spreadsheet Ledger Export</h4>
-                <p className="text-xs text-slate-400">Structured general ledger breakdown with cost center tags</p>
+                <h4 className="text-sm font-bold text-slate-800">Spreadsheet Ledger Export</h4>
+                <p className="text-xs text-slate-400">Generated from actual extracted line items</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => handleCopy(`Item,GL Account,Cost Center,Description,Quantity,Unit Rate (AED),Amount (AED),Tax Code\n1,4100-CONSULTING,CC-POS-MIG,"Standard Consulting Services",${workingDays} Days,800.00,${baseTotal}.00,VAT_ZERO\n2,4110-OVERTIME,CC-POS-MIG,"Approved Overtime",${overtimeHours} Hrs,60.00,${otAmount}.00,VAT_ZERO\nTotal,,,,,,${totalAmount},`)}
+                onClick={() => handleCopy(buildCsvString())}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy CSV"}
@@ -2288,56 +2159,40 @@ ${senderEmail}`;
                 onClick={handleDownloadCsv}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-colors cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" /> Download Excel (.csv)
+                <Download className="w-3.5 h-3.5" /> Download CSV
               </button>
             </div>
           </div>
 
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/20 overflow-hidden text-xs">
             <div className="bg-emerald-800 text-white px-4 py-2 font-mono flex items-center justify-between text-[11px]">
-              <span>Sheet: Timesheet_Ledger_{invoiceId}.xlsx</span>
-              <span className="text-emerald-200">2 Line Items &middot; UTF-8 Encoded</span>
+              <span>Sheet: Ledger_{invoiceId}.csv</span>
+              <span className="text-emerald-200">{lineItems.length} Line Item(s)</span>
             </div>
-
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse bg-white font-mono text-[11px]">
                 <thead>
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold">
                     <th className="py-2.5 px-3">#</th>
-                    <th className="py-2.5 px-3">GL Account Code</th>
-                    <th className="py-2.5 px-3">Cost Center</th>
                     <th className="py-2.5 px-3">Line Description</th>
                     <th className="py-2.5 px-3 text-center">Qty</th>
-                    <th className="py-2.5 px-3 text-right">Rate (AED)</th>
-                    <th className="py-2.5 px-3 text-right">Amount (AED)</th>
-                    <th className="py-2.5 px-3 text-center">Tax Code</th>
+                    <th className="py-2.5 px-3 text-right">Rate ({currency})</th>
+                    <th className="py-2.5 px-3 text-right">Amount ({currency})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  <tr className="hover:bg-emerald-50/40 transition-colors">
-                    <td className="py-2.5 px-3 font-semibold text-slate-400">1</td>
-                    <td className="py-2.5 px-3 text-emerald-800 font-bold">4100-CONSULTING-REV</td>
-                    <td className="py-2.5 px-3 text-slate-600">CC-POS-MIG</td>
-                    <td className="py-2.5 px-3 text-slate-800 font-sans text-xs">Standard Services ({month}) - {empName}</td>
-                    <td className="py-2.5 px-3 text-center">{workingDays} Days</td>
-                    <td className="py-2.5 px-3 text-right">800.00</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-slate-900">{baseTotal.toLocaleString()}.00</td>
-                    <td className="py-2.5 px-3 text-center text-emerald-600 font-bold">EXEMPT</td>
-                  </tr>
-                  <tr className="hover:bg-emerald-50/40 transition-colors">
-                    <td className="py-2.5 px-3 font-semibold text-slate-400">2</td>
-                    <td className="py-2.5 px-3 text-emerald-800 font-bold">4110-OVERTIME-REV</td>
-                    <td className="py-2.5 px-3 text-slate-600">CC-POS-MIG</td>
-                    <td className="py-2.5 px-3 text-slate-800 font-sans text-xs">Approved Overtime Hours (1.5x) - {empName}</td>
-                    <td className="py-2.5 px-3 text-center">{overtimeHours} Hrs</td>
-                    <td className="py-2.5 px-3 text-right">60.00</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-slate-900">{otAmount.toLocaleString()}.00</td>
-                    <td className="py-2.5 px-3 text-center text-emerald-600 font-bold">EXEMPT</td>
-                  </tr>
+                  {lineItems.map((li, idx) => (
+                    <tr key={idx} className="hover:bg-emerald-50/40">
+                      <td className="py-2.5 px-3 font-semibold text-slate-400">{li.item || idx + 1}</td>
+                      <td className="py-2.5 px-3 text-slate-800 font-sans text-xs">{li.description}</td>
+                      <td className="py-2.5 px-3 text-center">{li.qty}</td>
+                      <td className="py-2.5 px-3 text-right">{li.unit_rate ? Number(li.unit_rate).toFixed(2) : "-"}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-900">{Number(li.amount || 0).toFixed(2)}</td>
+                    </tr>
+                  ))}
                   <tr className="bg-slate-50 font-bold border-t-2 border-slate-300">
-                    <td colSpan={6} className="py-3 px-3 text-right uppercase text-slate-600">Grand Total Net Ledger Amount:</td>
-                    <td className="py-3 px-3 text-right text-emerald-700 text-sm">AED {totalAmount}</td>
-                    <td></td>
+                    <td colSpan={4} className="py-3 px-3 text-right uppercase text-slate-600">Total Net Amount:</td>
+                    <td className="py-3 px-3 text-right text-emerald-700 text-sm">{currency} {totalAmount}</td>
                   </tr>
                 </tbody>
               </table>
@@ -2353,88 +2208,24 @@ ${senderEmail}`;
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center font-bold text-xs">EML</div>
               <div>
-                <h4 className="text-sm font-bold text-slate-800">Email Draft Generator</h4>
-                <p className="text-xs text-slate-400">Personalized client dispatch email with attached invoice assets</p>
+                <h4 className="text-sm font-bold text-slate-800">Email Draft Preview</h4>
+                <p className="text-xs text-slate-400">Draft generated from real extracted invoice fields</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => handleCopy(emailBody)}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-              >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied Body" : "Copy Body"}
-              </button>
-              <a
-                href={`mailto:${clientBillingEmail}?cc=${encodeURIComponent(employeeEmail)},${encodeURIComponent(senderEmail)}&subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg shadow-sm transition-colors cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" /> Open in Mail App
-              </a>
-            </div>
+            <button
+              onClick={() => handleCopy(emailBody)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied Body" : "Copy Body"}
+            </button>
           </div>
-
           <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3 text-xs">
-            <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
-              <span className="font-semibold text-slate-500 w-24">From (Sender):</span>
-              <span className="font-medium text-slate-800 bg-white px-2 py-1 rounded border border-slate-200 font-mono">
-                {senderName} &lt;{senderEmail}&gt;
-              </span>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-2 border-b border-slate-200">
-              <span className="font-semibold text-slate-500 w-24 flex items-center gap-1">
-                <AtSign className="w-3 h-3 text-violet-500" />
-                To (Client):
-              </span>
-              <div className="flex-1 flex items-center gap-2">
-                <input
-                  type="email"
-                  defaultValue={clientBillingEmail}
-                  placeholder="e.g. billing@client.com"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-800 font-bold focus:border-violet-500 focus:ring-1 focus:ring-violet-500 outline-none"
-                />
-                <span className="text-[10px] text-slate-400 shrink-0">(Primary Payer)</span>
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-2 border-b border-slate-200">
-              <span className="font-semibold text-slate-500 w-24 flex items-center gap-1">
-                <AtSign className="w-3 h-3 text-sky-500" />
-                CC (Employee):
-              </span>
-              <div className="flex-1 flex items-center gap-2">
-                <input
-                  type="email"
-                  defaultValue={employeeEmail}
-                  placeholder="e.g. employee@client.com"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-700 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none"
-                />
-                <span className="text-[10px] text-slate-400 shrink-0">(Hours Verification)</span>
-              </div>
-            </div>
             <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
               <span className="font-semibold text-slate-500 w-24">Subject:</span>
               <span className="font-bold text-slate-800">{emailSubject}</span>
             </div>
-
-            {/* Email Body Preview */}
             <div className="bg-white rounded-lg p-4 border border-slate-200 text-slate-700 leading-relaxed font-sans text-xs whitespace-pre-wrap">
               {emailBody}
-            </div>
-
-            {/* Attachments list */}
-            <div className="pt-2">
-              <p className="text-[11px] font-semibold text-slate-500 mb-2">Attached Documents (2):</p>
-              <div className="flex flex-wrap gap-2">
-                <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium">
-                  <FileText className="w-3.5 h-3.5 text-rose-500" />
-                  <span>{invoiceId}_TaxInvoice.pdf</span>
-                  <span className="text-slate-400 text-[10px]">(142 KB)</span>
-                </div>
-                <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium">
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Timesheet_Ledger_{invoiceId}.xlsx</span>
-                  <span className="text-slate-400 text-[10px]">(48 KB)</span>
-                </div>
-              </div>
             </div>
           </div>
         </Card>
@@ -2447,21 +2238,21 @@ ${senderEmail}`;
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center font-bold text-xs">ERP</div>
               <div>
-                <h4 className="text-sm font-bold text-slate-800">ERP & EDI 810 Integration Payload</h4>
-                <p className="text-xs text-slate-400">Direct schema export for SAP S/4HANA, NetSuite, Oracle & Microsoft Dynamics</p>
+                <h4 className="text-sm font-bold text-slate-800">ERP &amp; EDI 810 Integration Payload</h4>
+                <p className="text-xs text-slate-400">Schema built from extracted invoice data</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-medium mr-2">
                 <button
                   onClick={() => setErpTab("json")}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${erpTab === "json" ? "bg-white text-violet-700 shadow-sm font-bold" : "text-slate-600"}`}
+                  className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${erpTab === "json" ? "bg-white text-violet-700 shadow-sm font-bold" : "text-slate-600"}`}
                 >
                   REST JSON
                 </button>
                 <button
                   onClick={() => setErpTab("xml")}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${erpTab === "xml" ? "bg-white text-violet-700 shadow-sm font-bold" : "text-slate-600"}`}
+                  className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${erpTab === "xml" ? "bg-white text-violet-700 shadow-sm font-bold" : "text-slate-600"}`}
                 >
                   EDI 810 XML
                 </button>
@@ -2470,7 +2261,7 @@ ${senderEmail}`;
                 onClick={() => handleCopy(erpTab === "json" ? JSON.stringify(erpPayload, null, 2) : ediXml)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy Payload"}
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy"}
               </button>
               <button
                 onClick={() => handleDownloadJson(erpTab === "json" ? erpPayload : ediXml, `ERP_${invoiceId}.${erpTab}`)}
@@ -2481,28 +2272,10 @@ ${senderEmail}`;
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-900 text-slate-200 p-4 font-mono text-[11px] leading-relaxed max-h-72 overflow-y-auto selection:bg-purple-600 selection:text-white">
+          <div className="rounded-xl bg-slate-900 text-slate-200 p-4 font-mono text-[11px] leading-relaxed max-h-72 overflow-y-auto">
             <pre className="whitespace-pre font-mono">
               {erpTab === "json" ? JSON.stringify(erpPayload, null, 2) : ediXml}
             </pre>
-          </div>
-
-          <div className="mt-4 flex items-center justify-between p-3 bg-purple-50 border border-purple-100 rounded-xl text-xs">
-            <div className="flex items-center gap-2 text-purple-900">
-              <Database className="w-4 h-4 text-purple-600" />
-              <span className="font-semibold">SAP & NetSuite Webhook Endpoint:</span>
-              <span className="font-mono text-purple-700 bg-white px-2 py-0.5 rounded border border-purple-200">https://api.erp.novaretail.com/v2/invoices/import</span>
-            </div>
-            <button
-              onClick={() => {
-                setSynced(true);
-                setTimeout(() => setSynced(false), 3000);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold transition-colors cursor-pointer"
-            >
-              {synced ? <CheckCheck className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              {synced ? "Webhook Synced (200 OK)" : "Test ERP Sync"}
-            </button>
           </div>
         </Card>
       )}
@@ -2511,35 +2284,69 @@ ${senderEmail}`;
 }
 
 function ApprovalStage({ workflowResult, setWorkflowResult, onStage }) {
-  const initialDecision = workflowResult?.workflow?.approval?.decision || null;
-  const initialComment = workflowResult?.workflow?.approval?.comment || "";
-  const [comment, setComment] = useState(initialComment);
-  const [decision, setDecision] = useState(initialDecision);
+  const { user: currentUser } = useAuth();
+  const approval = workflowResult?.workflow?.approval;
+  const invoiceId = workflowResult?.workflow?.invoice?.invoice_id;
+  const [comment, setComment] = useState(approval?.comment || "");
+  const [decision, setDecision] = useState(approval?.decision || "pending");
+  const [saving, setSaving] = useState(false);
 
-  function handleDecision(newDecision) {
+  useEffect(() => {
+    setDecision(workflowResult?.workflow?.approval?.decision || "pending");
+    setComment(workflowResult?.workflow?.approval?.comment || "");
+  }, [invoiceId, workflowResult?.workflow?.approval?.decision]);
+
+  async function handleDecision(newDecision) {
     setDecision(newDecision);
+    const finalComment = comment || (newDecision === "approved" ? `Approved by ${currentUser?.name || "Manager"}` : `Rejected by ${currentUser?.name || "Manager"}`);
+    const updatedApproval = {
+      ...approval,
+      decision: newDecision,
+      comment: finalComment,
+      updatedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      reviewedBy: currentUser?.email,
+    };
+
     if (setWorkflowResult) {
       setWorkflowResult((prev) => ({
         ...prev,
         workflow: {
           ...prev?.workflow,
-          approval: {
-            ...prev?.workflow?.approval,
-            decision: newDecision,
-            comment: comment || (newDecision === "approved" ? "Approved by billing manager" : "Rejected by reviewer"),
-            updatedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          }
+          approval: updatedApproval,
         }
       }));
+    }
+
+    if (invoiceId) {
+      setSaving(true);
+      try {
+        await updateInvoiceApi(invoiceId, {
+          approval_decision: newDecision,
+          approval_json: updatedApproval,
+          status: newDecision === "approved" ? "Approved" : "Rejected",
+        });
+        notifyActivityUpdated();
+      } catch (e) {
+        console.warn("Failed to persist approval decision:", e.message);
+      } finally {
+        setSaving(false);
+      }
     }
   }
 
   return (
     <div className="space-y-5">
-      <SectionHeading title="Approval Agent" subtitle="Final human-in-the-loop sign-off before dispatch" icon={ClipboardCheck} />
-      
+      <SectionHeading title="Approval Agent" subtitle="Final human-in-the-loop sign-off persisted to database before dispatch" icon={ClipboardCheck} />
+
+      {approval?.ai_recommendation && (
+        <div className="p-3.5 rounded-xl bg-violet-50 border border-violet-200 text-xs text-violet-900 flex items-center justify-between">
+          <span><strong>AI Recommendation:</strong> {approval.ai_recommendation}</span>
+          <span className="font-mono text-[11px] text-violet-700">{approval.route}</span>
+        </div>
+      )}
+
       <Card className="p-5">
-        <p className="text-xs font-semibold text-slate-600 mb-2">Manager Review & Comments</p>
+        <p className="text-xs font-semibold text-slate-600 mb-2">Manager Review &amp; Comments</p>
         <textarea
           value={comment}
           onChange={(e) => setComment(e.target.value)}
@@ -2550,23 +2357,25 @@ function ApprovalStage({ workflowResult, setWorkflowResult, onStage }) {
         <div className="grid grid-cols-2 gap-3 mt-4">
           <button
             onClick={() => handleDecision("approved")}
-            className={`flex items-center justify-center gap-2 text-sm font-semibold py-3 rounded-xl cursor-pointer transition-all shadow-sm ${
+            disabled={!invoiceId || saving}
+            className={`flex items-center justify-center gap-2 text-sm font-semibold py-3 rounded-xl cursor-pointer transition-all shadow-sm disabled:opacity-50 ${
               decision === "approved"
                 ? "bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-1"
                 : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
           >
-            <ThumbsUp className="w-4 h-4" /> {decision === "approved" ? "✓ Approved (Dispatch Unlocked)" : "Approve Invoice"}
+            <ThumbsUp className="w-4 h-4" /> {decision === "approved" ? "Approved (Dispatch Unlocked)" : "Approve Invoice"}
           </button>
           <button
             onClick={() => handleDecision("rejected")}
-            className={`flex items-center justify-center gap-2 border text-sm font-semibold py-3 rounded-xl cursor-pointer transition-all ${
+            disabled={!invoiceId || saving}
+            className={`flex items-center justify-center gap-2 border text-sm font-semibold py-3 rounded-xl cursor-pointer transition-all disabled:opacity-50 ${
               decision === "rejected"
                 ? "bg-rose-600 text-white border-rose-600 ring-2 ring-rose-400 ring-offset-1"
                 : "border-rose-200 text-rose-600 hover:bg-rose-50"
             }`}
           >
-            <ThumbsDown className="w-4 h-4" /> {decision === "rejected" ? "✗ Rejected (Dispatch Locked)" : "Reject Invoice"}
+            <ThumbsDown className="w-4 h-4" /> {decision === "rejected" ? "Rejected (Dispatch Locked)" : "Reject Invoice"}
           </button>
         </div>
 
@@ -2575,9 +2384,9 @@ function ApprovalStage({ workflowResult, setWorkflowResult, onStage }) {
             <div className="flex items-center gap-2.5">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
               <div>
-                <p className="font-bold text-emerald-900">Invoice Approved Successfully</p>
+                <p className="font-bold text-emerald-900">Invoice Approved &amp; Saved</p>
                 <p className="text-emerald-700 mt-0.5">
-                  Approval policy satisfied. Dispatch Center is now unlocked for email and ERP delivery.
+                  Dispatch Center is now unlocked for email and format download.
                 </p>
               </div>
             </div>
@@ -2598,113 +2407,132 @@ function ApprovalStage({ workflowResult, setWorkflowResult, onStage }) {
             <div>
               <p className="font-bold text-rose-900">Invoice Rejected</p>
               <p className="text-rose-700 mt-0.5">
-                Dispatch is locked. Please resolve any timesheet discrepancies or re-extract the document before re-approving.
+                Dispatch remains locked. Resolve discrepancies or re-upload a corrected document.
               </p>
             </div>
           </div>
         )}
       </Card>
-
-      <Card className="p-4">
-        <p className="text-xs font-semibold text-slate-500 mb-3">Approval timeline</p>
-        <div className="space-y-4">
-          {[
-            { label: "Submitted by Reasoning Agent", time: "Today, 9:02 AM", tone: "violet" },
-            { label: "Auto-cleared by Validation Agent", time: "Today, 9:03 AM", tone: "emerald" },
-            { label: decision === "approved" ? "Approved by Billing Manager" : decision === "rejected" ? "Rejected by Billing Manager" : "Awaiting manager review", time: "Today, 9:05 AM", tone: decision === "approved" ? "emerald" : decision === "rejected" ? "rose" : "amber" },
-          ].map((t, i) => {
-            const tone = TONE[t.tone];
-            return (
-              <div key={i} className="flex gap-3">
-                <div className="flex flex-col items-center">
-                  <div className={`w-2.5 h-2.5 rounded-full ${tone.solid}`} />
-                  {i < 2 && <div className="w-px flex-1 bg-slate-200 mt-1" />}
-                </div>
-                <div className="pb-1">
-                  <p className="text-sm text-slate-700">{t.label}</p>
-                  <p className="text-xs text-slate-400">{t.time}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Card>
     </div>
   );
 }
 
-function DispatchStage({ workflowResult, onStage }) {
+function DispatchStage({ workflowResult, setWorkflowResult, onStage }) {
   const { user: currentUser } = useAuth();
 
   const employee = workflowResult?.workflow?.intake?.extracted_json;
   const invoice = workflowResult?.workflow?.invoice;
   const approval = workflowResult?.workflow?.approval;
-  const isApproved = approval?.decision === "approved";
-  
-  const latestStored = getUserDashboardData(currentUser?.email)?.invoices?.[0];
+  const savedDispatch = workflowResult?.workflow?.dispatch || {};
+  const isApproved = approval?.decision === "approved" || workflowResult?.workflow?.db_status === "Dispatched";
 
-  const empName = employee?.employee_name || latestStored?.employee || "Employee Record";
-  const empId = employee?.employee_id || latestStored?.empId || "EMP-001";
-  const clientName = employee?.client_name || latestStored?.client || "Client Organization";
-  const month = employee?.month || latestStored?.month || "Current Period";
-  const netPay = employee?.net_pay || latestStored?.amount || 0;
-  const workingDays = employee?.working_days || latestStored?.workingDays || 21;
-  const overtimeHours = employee?.overtime_hours || latestStored?.overtimeHours || 0;
-  const department = employee?.department || employee?.job_title || "Consulting & Operations";
+  const empName = employee?.employee_name || employee?.vendor_name || "Resource";
+  const empId = employee?.employee_id || employee?.invoice_number || "N/A";
+  const clientName = employee?.client_name || "Client";
+  const month = employee?.month || employee?.invoice_date || "Current Period";
+  const currency = invoice?.currency || employee?.currency || "AED";
+  const netPay = Number(invoice?.net_pay ?? employee?.net_pay ?? 0);
+  const workingDays = employee?.working_days || 0;
+  const overtimeHours = employee?.overtime_hours || 0;
+  const otAmount = Number(employee?.ot_amount || 0);
+  const department = employee?.department || employee?.job_title || "Services";
+  const lineItems = invoice?.line_items || [];
 
-  const defaultClientEmail = `billing@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10) || "client"}.com`;
-  const defaultEmployeeEmail = employee?.email || `${empName.toLowerCase().replace(/[^a-z]/g, ".")}@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10) || "company"}.com`;
-  const senderEmail = currentUser?.email || "billing@company.com";
+  const defaultClientEmail = workflowResult?.workflow?.recipient_email || employee?.client_email || "";
+  const defaultEmployeeEmail = employee?.email || "";
+  const senderEmail = currentUser?.email || "";
   const senderName = currentUser?.name || "Billing Authority";
-  const invoiceId = invoice?.invoice_id || (latestStored?.id ? latestStored.id : `INV-2026-${String(empId).replace(/[^0-9]/g, "").slice(0, 4) || "001"}`);
+  const invoiceId = invoice?.invoice_id || "INV-PENDING";
 
-  // Editable recipient state
   const [recipientEmail, setRecipientEmail] = useState(defaultClientEmail);
   const [ccEmployeeEmail, setCcEmployeeEmail] = useState(defaultEmployeeEmail);
-  const [additionalCcEmail, setAdditionalCcEmail] = useState("finance@invoiceos.ai");
+  const [additionalCcEmail, setAdditionalCcEmail] = useState("");
+  const [dispatchError, setDispatchError] = useState(null);
+  const [dispatchNotice, setDispatchNotice] = useState(null);
 
   const [sendingEmail, setSendingEmail] = useState(false);
-  const [emailSent, setEmailSent] = useState(false);
-  const [sentTime, setSentTime] = useState(null);
+  const [confirmingEmail, setConfirmingEmail] = useState(false);
+  const [emailReceipt, setEmailReceipt] = useState(savedDispatch.email || null);
+  const [emailStatus, setEmailStatus] = useState(savedDispatch.email?.status || "idle");
 
-  const [portalSent, setPortalSent] = useState(false);
-  const [erpSent, setErpSent] = useState(false);
-  const [dispatchAll, setDispatchAll] = useState(false);
+  const [sendingPortal, setSendingPortal] = useState(false);
+  const [portalReceipt, setPortalReceipt] = useState(savedDispatch.portal || null);
+  const [portalSent, setPortalSent] = useState(Boolean(savedDispatch.portal?.published));
 
-  // Sync if workflowResult changes
+  const [sendingErp, setSendingErp] = useState(false);
+  const [erpReceipt, setErpReceipt] = useState(savedDispatch.erp || null);
+  const [erpSent, setErpSent] = useState(Boolean(savedDispatch.erp?.synced));
+  const [erpWebhookUrl, setErpWebhookUrl] = useState("");
+  const [showErpSettings, setShowErpSettings] = useState(false);
+
+  const [dispatchAllRunning, setDispatchAllRunning] = useState(false);
+
   useEffect(() => {
     setRecipientEmail(defaultClientEmail);
     setCcEmployeeEmail(defaultEmployeeEmail);
   }, [defaultClientEmail, defaultEmployeeEmail]);
 
+  useEffect(() => {
+    const d = workflowResult?.workflow?.dispatch || {};
+    setEmailReceipt(d.email || null);
+    setEmailStatus(d.email?.status || "idle");
+    setPortalReceipt(d.portal || null);
+    setPortalSent(Boolean(d.portal?.published));
+    setErpReceipt(d.erp || null);
+    setErpSent(Boolean(d.erp?.synced));
+  }, [invoiceId, workflowResult?.workflow?.dispatch]);
+
+  const emailSent = emailStatus === "sent";
+  const emailHandoverPending = emailStatus === "handover_pending";
+  const dispatchAllDone = emailSent && portalSent && erpSent;
+  const sentTime = emailReceipt?.timestamp ? formatActivityTime(emailReceipt.timestamp) : null;
+
+  function updateWorkflowDispatch(nextDispatch, markDispatched = false) {
+    if (!setWorkflowResult || !nextDispatch) return;
+    setWorkflowResult((prev) => ({
+      ...prev,
+      workflow: {
+        ...prev?.workflow,
+        dispatch: nextDispatch,
+        ...(markDispatched ? { db_status: "Dispatched" } : {}),
+      },
+    }));
+  }
+
   function handleResetEmails() {
     setRecipientEmail(defaultClientEmail);
     setCcEmployeeEmail(defaultEmployeeEmail);
-    setAdditionalCcEmail("finance@invoiceos.ai");
+    setAdditionalCcEmail("");
+    setDispatchError(null);
   }
 
-  // Pre-generate rich mail content for real dispatch
   const emailSubject = `Tax Invoice ${invoiceId} - ${clientName} (${month})`;
-  const emailBody = `Dear Accounts Payable Team (${clientName}),\n\nPlease find attached the verified and approved tax invoice ${invoiceId} for ${empName} (${department}) covering the period of ${month}.\n\nInvoice Summary:\n- Invoice ID: ${invoiceId}\n- Employee: ${empName} (${empId})\n- Total Net Payable: AED ${Number(netPay).toLocaleString()}\n- Working Days: ${workingDays} Days\n- Overtime Hours: ${overtimeHours} hrs\n- Status: Approved & Issued by ${senderName}\n\nAttached Documents:\n1. ${invoiceId}_TaxInvoice.pdf\n2. Timesheet_Ledger_${invoiceId}.xlsx\n\nPayment Remittance Details:\n- IBAN: AE070331234567890123456\n- Bank: First Abu Dhabi Bank (FAB)\n- Swift Code: FABUAEAD\n\nPlease acknowledge receipt of this invoice.\n\nWarm regards,\n${senderName}\nBilling & Accounts Operations\n${currentUser?.company || "InvoiceOS"}\n${senderEmail}`;
+  const lineSummary = lineItems.length > 0
+    ? lineItems.map((li) => `- ${li.description} (${li.qty}): ${currency} ${Number(li.amount || 0).toLocaleString()}`).join("\n")
+    : `- Total Payable: ${currency} ${netPay.toLocaleString()}`;
+
+  const emailBody = `Dear Accounts Payable Team (${clientName}),\n\nPlease find attached the approved invoice ${invoiceId} for ${empName} (${department}) covering ${month}.\n\nInvoice Summary:\n- Invoice ID: ${invoiceId}\n- Resource / Party: ${empName} (${empId})\n${lineSummary}\n- Total Net Payable: ${currency} ${netPay.toLocaleString()}\n- Approved & Issued by: ${senderName}\n\nWarm regards,\n${senderName}\n${currentUser?.company || "InvoiceOS"}\n${senderEmail}`;
 
   const allCcRecipients = [ccEmployeeEmail, additionalCcEmail].filter(Boolean).join(",");
   const mailtoUrl = `mailto:${encodeURIComponent(recipientEmail)}?cc=${encodeURIComponent(allCcRecipients)}&subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`;
   const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(recipientEmail)}&cc=${encodeURIComponent(allCcRecipients)}&su=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`;
   const outlookUrl = `https://outlook.live.com/mail/0/deeplink/compose?to=${encodeURIComponent(recipientEmail)}&cc=${encodeURIComponent(allCcRecipients)}&subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`;
 
-  // Optional SMTP state
   const [showSmtpSettings, setShowSmtpSettings] = useState(false);
+  const [testingSmtp, setTestingSmtp] = useState(false);
+  const [smtpTestResult, setSmtpTestResult] = useState(null);
   const [smtpConfig, setSmtpConfig] = useState(() => {
     try {
       const saved = localStorage.getItem("invoiceos_smtp_config");
-      return saved ? JSON.parse(saved) : { host: "smtp.gmail.com", port: 587, user: "", password: "" };
+      return saved ? JSON.parse(saved) : { host: "smtp.gmail.com", port: 587, user: currentUser?.email || "", password: "" };
     } catch {
-      return { host: "smtp.gmail.com", port: 587, user: "", password: "" };
+      return { host: "smtp.gmail.com", port: 587, user: currentUser?.email || "", password: "" };
     }
   });
 
   function saveSmtpSettings(cfg) {
     setSmtpConfig(cfg);
+    setSmtpTestResult(null);
     try {
       localStorage.setItem("invoiceos_smtp_config", JSON.stringify(cfg));
     } catch (err) {
@@ -2712,14 +2540,37 @@ function DispatchStage({ workflowResult, onStage }) {
     }
   }
 
-  const selectedFormat = workflowResult?.workflow?.invoice?.selected_format || "PDF";
+  async function handleTestSmtp() {
+    setTestingSmtp(true);
+    setSmtpTestResult(null);
+    try {
+      const res = await testSmtpApi({
+        smtp_host: smtpConfig?.host,
+        smtp_port: smtpConfig?.port,
+        smtp_user: smtpConfig?.user,
+        smtp_password: smtpConfig?.password,
+      });
+      setSmtpTestResult({ ok: true, message: res?.message || "SMTP authentication succeeded." });
+    } catch (err) {
+      setSmtpTestResult({ ok: false, message: err?.response?.data?.detail || err.message });
+    } finally {
+      setTestingSmtp(false);
+    }
+  }
 
-  // Helper to download the specific invoice format chosen by user on the Generate page
+  const selectedFormat = workflowResult?.workflow?.invoice?.selected_format || "PDF";
+  const smtpConfigured = Boolean(smtpConfig?.host && smtpConfig?.user && smtpConfig?.password);
+
   function handleDownloadInvoiceFiles(formatOverride) {
     const fmt = formatOverride || selectedFormat || "PDF";
     try {
       if (fmt === "Excel") {
-        const csvData = `Item,GL Account,Cost Center,Description,Quantity,Unit Rate (AED),Amount (AED),Tax Code\n1,4100-CONSULTING,CC-POS-MIG,Standard Consulting Services,${workingDays} Days,800.00,${workingDays * 800}.00,VAT_ZERO\n2,4110-OVERTIME,CC-POS-MIG,Approved Overtime Compensation,${overtimeHours} Hrs,60.00,${Math.round(overtimeHours * 60)}.00,VAT_ZERO\nTotal,,,,,,${netPay},\n`;
+        const header = `Item,Description,Quantity,Unit Rate (${currency}),Amount (${currency})\n`;
+        const rows = (lineItems.length > 0
+          ? lineItems.map((li, i) => `${li.item || i + 1},"${String(li.description).replace(/"/g, '""')}",${li.qty},${Number(li.unit_rate || 0).toFixed(2)},${Number(li.amount || 0).toFixed(2)}`)
+          : [`1,"Invoice ${invoiceId} - ${clientName}",1,${netPay.toFixed(2)},${netPay.toFixed(2)}`]
+        ).join("\n");
+        const csvData = `${header}${rows}\nTotal,,,,${netPay.toFixed(2)}\n`;
         const csvBlob = new Blob([csvData], { type: "text/csv;charset=utf-8;" });
         const csvUrl = URL.createObjectURL(csvBlob);
         const csvLink = document.createElement("a");
@@ -2727,20 +2578,9 @@ function DispatchStage({ workflowResult, onStage }) {
         csvLink.download = `Timesheet_Ledger_${invoiceId}.csv`;
         csvLink.click();
       } else if (fmt === "ERP Format") {
-        const erpData = {
-          DocumentHeader: {
-            DocumentType: "ACCREC_INV",
-            InvoiceNumber: invoiceId,
-            CompanyCode: "AE01",
-            CustomerName: clientName,
-            EmployeeName: empName,
-            Currency: "AED",
-            TotalNetAmount: netPay
-          },
-          LineItems: [
-            { ItemNumber: 1, Description: "Standard Consulting Services", Amount: workingDays * 800 },
-            { ItemNumber: 2, Description: "Approved Overtime", Amount: Math.round(overtimeHours * 60) }
-          ]
+        const erpData = invoice?.formats?.erp_payload || {
+          DocumentHeader: { InvoiceNumber: invoiceId, CustomerName: clientName, Currency: currency, TotalNetAmount: netPay },
+          LineItems: lineItems,
         };
         const erpBlob = new Blob([JSON.stringify(erpData, null, 2)], { type: "application/json" });
         const erpUrl = URL.createObjectURL(erpBlob);
@@ -2756,7 +2596,6 @@ function DispatchStage({ workflowResult, onStage }) {
         emailLink.download = `${invoiceId}_EmailDraft.txt`;
         emailLink.click();
       } else {
-        // Default PDF Format
         const pdfLink = document.createElement("a");
         pdfLink.href = `http://127.0.0.1:8000/generated_invoices/${invoiceId}.pdf`;
         pdfLink.target = "_blank";
@@ -2768,124 +2607,209 @@ function DispatchStage({ workflowResult, onStage }) {
     }
   }
 
-  function handleSendEmail(targetChannel = "auto") {
+  async function executeBackendDispatch(channel = "auto") {
+    return dispatchEmailApi({
+      to_email: recipientEmail,
+      cc_email: allCcRecipients,
+      subject: emailSubject,
+      body: emailBody,
+      invoice_id: invoiceId,
+      client_name: clientName,
+      employee_name: empName,
+      sender_email: senderEmail,
+      sender_name: senderName,
+      selected_format: selectedFormat,
+      dispatch_channel: channel,
+      currency,
+      net_pay: netPay,
+      working_days: workingDays,
+      overtime_hours: overtimeHours,
+      ot_amount: otAmount,
+      line_items: lineItems,
+      smtp_host: smtpConfig?.host,
+      smtp_port: smtpConfig?.port,
+      smtp_user: smtpConfig?.user,
+      smtp_password: smtpConfig?.password,
+    });
+  }
+
+  async function handleSendEmail(targetChannel = "auto") {
     if (!isApproved) return;
+    if (!recipientEmail || !recipientEmail.includes("@")) {
+      setDispatchError("Please enter a valid Primary Recipient email address before dispatching.");
+      return;
+    }
+    setDispatchError(null);
+    setDispatchNotice(null);
     setSendingEmail(true);
 
-    // 1. Immediate synchronous tab opening on user click (guarantees browser does not block popup)
+    const isExplicitWebmail = targetChannel === "gmail" || targetChannel === "outlook" || targetChannel === "app";
+    const willUseWebmail = isExplicitWebmail || !smtpConfigured;
+
+    // Open compose synchronously so popup blockers allow user-initiated click
     if (targetChannel === "outlook") {
       window.open(outlookUrl, "_blank");
     } else if (targetChannel === "app") {
       window.open(mailtoUrl, "_blank");
-    } else {
-      // Default to Gmail web compose
+    } else if (willUseWebmail) {
       window.open(gmailUrl, "_blank");
     }
 
-    // 2. Trigger download of the selected format (from Generate page)
-    setTimeout(() => {
-      handleDownloadInvoiceFiles(selectedFormat);
-    }, 200);
+    if (willUseWebmail) {
+      setTimeout(() => handleDownloadInvoiceFiles(selectedFormat), 200);
+    }
 
-    // 3. Transmit via Backend Mail API
-    dispatchEmailApi({
-      to_email: recipientEmail,
-      cc_email: allCcRecipients,
-      subject: emailSubject,
-      body: emailBody,
-      invoice_id: invoiceId,
-      client_name: clientName,
-      employee_name: empName,
-      sender_email: senderEmail,
-      sender_name: senderName,
-      net_pay: netPay,
-      smtp_host: smtpConfig?.host,
-      smtp_port: smtpConfig?.port,
-      smtp_user: smtpConfig?.user,
-      smtp_password: smtpConfig?.password
-    }).catch((err) => {
-      console.warn("Backend direct dispatch notice:", err.message);
-    });
-
-    setTimeout(() => {
-      setSendingEmail(false);
-      setEmailSent(true);
-      const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setSentTime(timeStr);
-
-      if (currentUser?.email) {
-        recordProcessedInvoice(currentUser.email, {
-          id: invoiceId,
-          employee: empName,
-          empId: empId,
-          client: clientName,
-          month: month,
-          amount: netPay,
-          workingDays: workingDays,
-          overtimeHours: overtimeHours,
-          status: "Dispatched",
-          recipient: recipientEmail
-        });
+    try {
+      const res = await executeBackendDispatch(targetChannel);
+      const nextEmail = res?.dispatch?.email || null;
+      setEmailReceipt(nextEmail);
+      if (res?.delivery_mode === "smtp") {
+        setEmailStatus("sent");
+        setDispatchNotice(res.delivery_status || `Transmitted directly via SMTP to ${recipientEmail}.`);
+        updateWorkflowDispatch(res.dispatch, true);
+      } else {
+        setEmailStatus("handover_pending");
+        setDispatchNotice(res.delivery_status || "Compose draft opened & attachment downloaded. Click Send in your mail client, then confirm below.");
+        updateWorkflowDispatch(res.dispatch, false);
       }
-    }, 800);
+      notifyActivityUpdated();
+    } catch (err) {
+      setEmailStatus("failed");
+      setDispatchError(err?.response?.data?.detail || err.message || "Email dispatch failed.");
+    } finally {
+      setSendingEmail(false);
+    }
   }
 
-  function handleDispatchAll() {
+  async function handleConfirmWebmailSent() {
     if (!isApproved) return;
-    setSendingEmail(true);
+    setConfirmingEmail(true);
+    setDispatchError(null);
+    try {
+      const res = await confirmWebmailDispatchApi({
+        invoice_id: invoiceId,
+        to_email: recipientEmail,
+        provider: emailReceipt?.mode || "gmail",
+      });
+      setEmailReceipt(res?.dispatch?.email || null);
+      setEmailStatus("sent");
+      setDispatchNotice(`Confirmed email delivery of ${invoiceId} to ${recipientEmail}.`);
+      updateWorkflowDispatch(res.dispatch, true);
+      notifyActivityUpdated();
+    } catch (err) {
+      setDispatchError(err?.response?.data?.detail || err.message || "Failed to confirm dispatch.");
+    } finally {
+      setConfirmingEmail(false);
+    }
+  }
 
-    // 1. Immediate synchronous Gmail web composer open (guaranteed no popup block)
-    window.open(gmailUrl, "_blank");
-
-    // 2. Trigger download of the selected format chosen on Generate page
-    setTimeout(() => {
-      handleDownloadInvoiceFiles(selectedFormat);
-    }, 200);
-
-    // 3. Transmit via Backend API across all channels (Portal & ERP & Mail record)
-    dispatchEmailApi({
-      to_email: recipientEmail,
-      cc_email: allCcRecipients,
-      subject: emailSubject,
-      body: emailBody,
-      invoice_id: invoiceId,
-      client_name: clientName,
-      employee_name: empName,
-      sender_email: senderEmail,
-      sender_name: senderName,
-      net_pay: netPay,
-      smtp_host: smtpConfig?.host,
-      smtp_port: smtpConfig?.port,
-      smtp_user: smtpConfig?.user,
-      smtp_password: smtpConfig?.password
-    }).catch((err) => {
-      console.warn("Backend direct dispatch notice:", err.message);
-    });
-
-    setTimeout(() => {
-      setSendingEmail(false);
-      setEmailSent(true);
+  async function handleDispatchPortal() {
+    if (!isApproved) return;
+    setSendingPortal(true);
+    setDispatchError(null);
+    try {
+      const res = await dispatchPortalApi({
+        invoice_id: invoiceId,
+        client_name: clientName,
+        selected_format: selectedFormat,
+      });
+      setPortalReceipt(res?.portal || null);
       setPortalSent(true);
-      setErpSent(true);
-      setDispatchAll(true);
-      const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setSentTime(timeStr);
+      updateWorkflowDispatch(res?.dispatch, true);
+      notifyActivityUpdated();
+    } catch (err) {
+      setDispatchError(err?.response?.data?.detail || err.message || "Client Portal upload failed.");
+    } finally {
+      setSendingPortal(false);
+    }
+  }
 
-      if (currentUser?.email) {
-        recordProcessedInvoice(currentUser.email, {
-          id: invoiceId,
-          employee: empName,
-          empId: empId,
-          client: clientName,
-          month: month,
-          amount: netPay,
-          workingDays: workingDays,
-          overtimeHours: overtimeHours,
-          status: "Dispatched",
-          recipient: recipientEmail
+  async function handleDispatchErp() {
+    if (!isApproved) return;
+    setSendingErp(true);
+    setDispatchError(null);
+    try {
+      const res = await dispatchErpApi({
+        invoice_id: invoiceId,
+        client_name: clientName,
+        employee_name: empName,
+        currency,
+        net_pay: netPay,
+        line_items: lineItems,
+        erp_webhook_url: erpWebhookUrl,
+      });
+      setErpReceipt(res?.erp || null);
+      setErpSent(true);
+      updateWorkflowDispatch(res?.dispatch, true);
+      notifyActivityUpdated();
+    } catch (err) {
+      setDispatchError(err?.response?.data?.detail || err.message || "ERP synchronization failed.");
+    } finally {
+      setSendingErp(false);
+    }
+  }
+
+  async function handleDispatchAll() {
+    if (!isApproved) return;
+    if (!recipientEmail || !recipientEmail.includes("@")) {
+      setDispatchError("Please enter a valid Primary Recipient email address before dispatching.");
+      return;
+    }
+    setDispatchError(null);
+    setDispatchNotice(null);
+    setDispatchAllRunning(true);
+
+    if (!smtpConfigured) {
+      window.open(gmailUrl, "_blank");
+      setTimeout(() => handleDownloadInvoiceFiles(selectedFormat), 200);
+    }
+
+    try {
+      if (!portalSent) {
+        const pRes = await dispatchPortalApi({
+          invoice_id: invoiceId,
+          client_name: clientName,
+          selected_format: selectedFormat,
         });
+        setPortalReceipt(pRes?.portal || null);
+        setPortalSent(true);
+        updateWorkflowDispatch(pRes?.dispatch, true);
       }
-    }, 900);
+
+      if (!erpSent) {
+        const eRes = await dispatchErpApi({
+          invoice_id: invoiceId,
+          client_name: clientName,
+          employee_name: empName,
+          currency,
+          net_pay: netPay,
+          line_items: lineItems,
+          erp_webhook_url: erpWebhookUrl,
+        });
+        setErpReceipt(eRes?.erp || null);
+        setErpSent(true);
+        updateWorkflowDispatch(eRes?.dispatch, true);
+      }
+
+      if (!emailSent) {
+        const mRes = await executeBackendDispatch("auto");
+        setEmailReceipt(mRes?.dispatch?.email || null);
+        if (mRes?.delivery_mode === "smtp") {
+          setEmailStatus("sent");
+          setDispatchNotice(`All channels dispatched & transmitted via SMTP to ${recipientEmail}.`);
+          updateWorkflowDispatch(mRes?.dispatch, true);
+        } else {
+          setEmailStatus("handover_pending");
+          setDispatchNotice("Portal & ERP posted. Gmail compose opened & file downloaded — click Send in Gmail, then confirm below.");
+          updateWorkflowDispatch(mRes?.dispatch, false);
+        }
+      }
+      notifyActivityUpdated();
+    } catch (err) {
+      setDispatchError(err?.response?.data?.detail || err.message || "Multi-channel dispatch encountered an error.");
+    } finally {
+      setDispatchAllRunning(false);
+    }
   }
 
   return (
@@ -3026,9 +2950,19 @@ function DispatchStage({ workflowResult, onStage }) {
           <div className="flex items-center justify-between border-b border-slate-200 pb-2">
             <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
               <Settings className="w-3.5 h-3.5 text-violet-600" />
-              SMTP Direct Network Server (Optional for silent server delivery)
+              SMTP Direct Network Server (Automatic Email + Attachments)
             </h4>
-            <span className="text-[10px] text-slate-500 font-mono">TLS 587 / SSL 465</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-slate-500 font-mono">TLS 587 / SSL 465</span>
+              <button
+                type="button"
+                onClick={handleTestSmtp}
+                disabled={testingSmtp}
+                className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-[10px] font-semibold cursor-pointer"
+              >
+                {testingSmtp ? "Testing..." : "Test SMTP"}
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
             <div>
@@ -3067,13 +3001,18 @@ function DispatchStage({ workflowResult, onStage }) {
                 type="password"
                 value={smtpConfig.password}
                 onChange={(e) => saveSmtpSettings({ ...smtpConfig, password: e.target.value })}
-                placeholder="App Password"
+                placeholder="16-char App Password"
                 className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono text-xs text-slate-800 outline-none focus:border-violet-500"
               />
             </div>
           </div>
+          {smtpTestResult && (
+            <div className={`p-2.5 rounded-lg text-[11px] font-medium border ${smtpTestResult.ok ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-800"}`}>
+              {smtpTestResult.message}
+            </div>
+          )}
           <p className="text-[10px] text-slate-400">
-            For Gmail: use <code>smtp.gmail.com</code>, Port <code>587</code>, and a 16-character Google App Password. Saved in your browser session.
+            For automatic SMTP email delivery with real file attachments, use <code>smtp.gmail.com</code>, Port <code>587</code>, and a Google App Password. Without SMTP credentials, Gmail/Outlook compose handover is used instead.
           </p>
         </Card>
       )}
@@ -3088,7 +3027,7 @@ function DispatchStage({ workflowResult, onStage }) {
                 <div className="p-2 rounded-lg bg-sky-50 text-sky-600"><Mail className="w-4 h-4" /></div>
                 <div>
                   <p className="text-xs font-bold text-slate-800">Email Dispatch</p>
-                  <p className="text-[11px] text-slate-400">Direct Recipient Delivery</p>
+                  <p className="text-[11px] text-slate-400">{smtpConfigured ? "Live SMTP + Attachments" : "Webmail Compose Handover"}</p>
                 </div>
               </div>
               <button
@@ -3096,69 +3035,88 @@ function DispatchStage({ workflowResult, onStage }) {
                 onClick={() => setShowSmtpSettings(!showSmtpSettings)}
                 className="text-[10px] text-violet-600 hover:text-violet-800 font-semibold cursor-pointer"
               >
-                {showSmtpSettings ? "Hide SMTP" : "SMTP Config"}
+                {showSmtpSettings ? "Hide SMTP" : smtpConfigured ? "SMTP Ready" : "SMTP Config"}
               </button>
             </div>
-            <p className="text-xs text-slate-600 font-mono mb-2 truncate">To: {recipientEmail}</p>
+            <p className="text-xs text-slate-600 font-mono mb-2 truncate">To: {recipientEmail || "Enter recipient above"}</p>
 
             {/* Quick 1-Click Webmail Links */}
             <div className="flex items-center gap-1.5 mb-3">
               <button
                 type="button"
                 onClick={() => handleSendEmail("gmail")}
-                disabled={!isApproved}
+                disabled={!isApproved || sendingEmail}
                 className="flex-1 py-1 px-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Send directly from your Gmail account"
+                title="Open Gmail compose & download attachment"
               >
                 <Mail className="w-2.5 h-2.5" /> Gmail
               </button>
               <button
                 type="button"
                 onClick={() => handleSendEmail("outlook")}
-                disabled={!isApproved}
+                disabled={!isApproved || sendingEmail}
                 className="flex-1 py-1 px-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Send directly via Outlook Web"
+                title="Open Outlook compose & download attachment"
               >
                 <Mail className="w-2.5 h-2.5" /> Outlook
               </button>
-              <a
-                href={mailtoUrl}
-                className="py-1 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors"
-                title="Send via system default mail app"
+              <button
+                type="button"
+                onClick={() => handleSendEmail("app")}
+                disabled={!isApproved || sendingEmail}
+                className="py-1 px-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Open default mail app & download attachment"
               >
                 App
-              </a>
+              </button>
             </div>
           </div>
 
-          <button
-            onClick={() => handleSendEmail("auto")}
-            disabled={!isApproved || sendingEmail || emailSent}
-            className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-              !isApproved
-                ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => handleSendEmail("auto")}
+              disabled={!isApproved || sendingEmail || emailSent}
+              className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                !isApproved
+                  ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
+                  : emailSent
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-sky-600 hover:bg-sky-700 text-white shadow-sm"
+              }`}
+            >
+              {sendingEmail ? (
+                <RotateCw className="w-3.5 h-3.5 animate-spin" />
+              ) : emailSent ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : !isApproved ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              {!isApproved
+                ? "Locked (Approval Required)"
+                : sendingEmail
+                ? (smtpConfigured ? "Sending via SMTP..." : "Preparing Draft...")
                 : emailSent
-                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                : "bg-sky-600 hover:bg-sky-700 text-white shadow-sm"
-            }`}
-          >
-            {sendingEmail ? (
-              <RotateCw className="w-3.5 h-3.5 animate-spin" />
-            ) : emailSent ? (
-              <Check className="w-3.5 h-3.5" />
-            ) : !isApproved ? (
-              <Lock className="w-3.5 h-3.5" />
-            ) : (
-              <Send className="w-3.5 h-3.5" />
+                ? "Email Dispatched"
+                : smtpConfigured
+                ? "Send Real Email (SMTP)"
+                : "Open Draft & Download"}
+            </button>
+
+            {emailHandoverPending && (
+              <button
+                type="button"
+                onClick={handleConfirmWebmailSent}
+                disabled={confirmingEmail}
+                className="w-full py-2 px-3 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                {confirmingEmail ? "Confirming..." : "Confirm Sent in Gmail / Mail"}
+              </button>
             )}
-            {!isApproved
-              ? "Locked (Approval Required)"
-              : sendingEmail
-              ? "Dispatching via Mail..."
-              : emailSent
-              ? "Email Dispatched"
-              : "Dispatch via Email"}
-          </button>
+          </div>
         </Card>
 
         {/* Client Portal Dispatch */}
@@ -3168,14 +3126,20 @@ function DispatchStage({ workflowResult, onStage }) {
               <div className="p-2 rounded-lg bg-violet-50 text-violet-600"><UserCircle2 className="w-4 h-4" /></div>
               <div>
                 <p className="text-xs font-bold text-slate-800">Client Portal</p>
-                <p className="text-[11px] text-slate-400">Direct In-App Upload</p>
+                <p className="text-[11px] text-slate-400">Persistent Portal Publish</p>
               </div>
             </div>
             <p className="text-xs text-slate-500 mb-3 truncate">Portal: {clientName}</p>
+            {portalSent && portalReceipt?.published_at && (
+              <p className="text-[10px] text-emerald-700 font-medium mb-2">
+                Published {formatActivityTime(portalReceipt.published_at)}
+              </p>
+            )}
           </div>
           <button
-            onClick={() => setPortalSent(true)}
-            disabled={!isApproved || portalSent}
+            type="button"
+            onClick={handleDispatchPortal}
+            disabled={!isApproved || sendingPortal || portalSent}
             className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               !isApproved
                 ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
@@ -3184,26 +3148,50 @@ function DispatchStage({ workflowResult, onStage }) {
                 : "border border-slate-200 text-slate-700 hover:bg-slate-50"
             }`}
           >
-            {!isApproved ? <Lock className="w-3.5 h-3.5" /> : portalSent ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <FolderUp className="w-3.5 h-3.5" />}
-            {!isApproved ? "Locked (Approval Required)" : portalSent ? "Uploaded to Portal" : "Post to Portal"}
+            {sendingPortal ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : !isApproved ? <Lock className="w-3.5 h-3.5" /> : portalSent ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <FolderUp className="w-3.5 h-3.5" />}
+            {!isApproved ? "Locked (Approval Required)" : sendingPortal ? "Publishing..." : portalSent ? "Published to Portal" : "Post to Portal"}
           </button>
         </Card>
 
         {/* ERP Direct Sync */}
         <Card className="p-4 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-2 mb-2">
-              <div className="p-2 rounded-lg bg-purple-50 text-purple-600"><Layers className="w-4 h-4" /></div>
-              <div>
-                <p className="text-xs font-bold text-slate-800">ERP Sync</p>
-                <p className="text-[11px] text-slate-400">SAP / EDI 810 Transmission</p>
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-lg bg-purple-50 text-purple-600"><Layers className="w-4 h-4" /></div>
+                <div>
+                  <p className="text-xs font-bold text-slate-800">ERP Sync</p>
+                  <p className="text-[11px] text-slate-400">EDI 810 / Webhook Push</p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowErpSettings(!showErpSettings)}
+                className="text-[10px] text-violet-600 hover:text-violet-800 font-semibold cursor-pointer"
+              >
+                {showErpSettings ? "Hide URL" : "Webhook"}
+              </button>
             </div>
-            <p className="text-xs text-slate-500 mb-3 truncate">Target: SAP S/4HANA</p>
+            <p className="text-xs text-slate-500 mb-2 truncate">Target: {erpWebhookUrl ? "Custom ERP Endpoint" : "EDI 810 JSON Ledger"}</p>
+            {showErpSettings && (
+              <input
+                type="url"
+                value={erpWebhookUrl}
+                onChange={(e) => setErpWebhookUrl(e.target.value)}
+                placeholder="Optional https://erp.example.com/edi810"
+                className="w-full mb-2 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-mono text-slate-700 outline-none focus:border-violet-400"
+              />
+            )}
+            {erpSent && erpReceipt?.reference_id && (
+              <p className="text-[10px] text-emerald-700 font-mono mb-2 truncate">
+                Ref: {erpReceipt.reference_id}
+              </p>
+            )}
           </div>
           <button
-            onClick={() => setErpSent(true)}
-            disabled={!isApproved || erpSent}
+            type="button"
+            onClick={handleDispatchErp}
+            disabled={!isApproved || sendingErp || erpSent}
             className={`w-full py-2.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               !isApproved
                 ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
@@ -3212,8 +3200,8 @@ function DispatchStage({ workflowResult, onStage }) {
                 : "border border-slate-200 text-slate-700 hover:bg-slate-50"
             }`}
           >
-            {!isApproved ? <Lock className="w-3.5 h-3.5" /> : erpSent ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Database className="w-3.5 h-3.5" />}
-            {!isApproved ? "Locked (Approval Required)" : erpSent ? "ERP Record Created" : "Push to ERP"}
+            {sendingErp ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : !isApproved ? <Lock className="w-3.5 h-3.5" /> : erpSent ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Database className="w-3.5 h-3.5" />}
+            {!isApproved ? "Locked (Approval Required)" : sendingErp ? "Syncing ERP..." : erpSent ? "ERP Synced" : "Push to ERP"}
           </button>
         </Card>
       </div>
@@ -3232,21 +3220,22 @@ function DispatchStage({ workflowResult, onStage }) {
           <p className="text-xs text-slate-300 mt-0.5">
             {!isApproved
               ? "Multi-channel dispatch is locked. Requires manager approval in Stage 8."
-              : `Dispatches via Mail to (${recipientEmail}), CC to (${ccEmployeeEmail}) & ERP Sync`}
+              : `Executes Portal Publish, ERP EDI 810 Sync & ${smtpConfigured ? "Live SMTP Email" : "Gmail Handover"} for ${recipientEmail || "recipient"}`}
           </p>
         </div>
         <button
+          type="button"
           onClick={handleDispatchAll}
-          disabled={!isApproved || sendingEmail || dispatchAll}
+          disabled={!isApproved || dispatchAllRunning || dispatchAllDone}
           className={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm whitespace-nowrap ${
             !isApproved
               ? "bg-slate-700 text-slate-400 border border-slate-600 cursor-not-allowed"
-              : dispatchAll
+              : dispatchAllDone
               ? "bg-emerald-500 text-white"
               : "bg-white hover:bg-violet-50 text-violet-900 cursor-pointer"
           }`}
         >
-          {!isApproved ? "Locked (Approval Required)" : dispatchAll ? "✓ All Channels Dispatched" : "Dispatch All Channels"}
+          {!isApproved ? "Locked (Approval Required)" : dispatchAllRunning ? "Dispatching Channels..." : dispatchAllDone ? "✓ All Channels Dispatched" : "Dispatch All Channels"}
         </button>
       </div>
 
@@ -3340,12 +3329,30 @@ function DispatchStage({ workflowResult, onStage }) {
         </div>
       </Card>
 
+      {dispatchError && (
+        <div className="flex items-center gap-2.5 bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-xs font-medium text-rose-800 animate-fadeIn">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{dispatchError}</span>
+        </div>
+      )}
+
+      {dispatchNotice && !dispatchError && (
+        <div className="flex items-center gap-2.5 bg-sky-50 border border-sky-200 rounded-xl p-3.5 text-xs font-medium text-sky-900 animate-fadeIn">
+          <Mail className="w-4 h-4 text-sky-600 shrink-0" />
+          <span>{dispatchNotice}</span>
+        </div>
+      )}
+
       {/* Delivery Confirmation Alert */}
       {(emailSent || portalSent || erpSent) && (
         <div className="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-xs font-medium text-emerald-800 animate-fadeIn">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>
-            Dispatch transmission confirmed for <strong>{invoiceId}</strong> &middot; Delivered in <strong>{selectedFormat}</strong> format &middot; Sent via Mail to Client (<strong>{recipientEmail}</strong>) &middot; CC to Employee (<strong>{ccEmployeeEmail}</strong>) &middot; Timestamp: {sentTime || "Just now"} &middot; Audit ID: <span className="font-mono">#DSP-{Math.floor(100000 + Math.random() * 900000)}</span>
+            Persisted dispatch receipt for <strong>{invoiceId}</strong> &middot; Format: <strong>{selectedFormat}</strong>
+            {emailSent ? ` · Mail Sent to ${emailReceipt?.to || recipientEmail}` : ""}
+            {portalSent ? " · Portal Published" : ""}
+            {erpSent ? ` · ERP ${erpReceipt?.reference_id || "Synced"}` : ""}
+            {sentTime ? ` · ${sentTime}` : ""}
           </span>
         </div>
       )}
@@ -3356,12 +3363,45 @@ function DispatchStage({ workflowResult, onStage }) {
         <div className="divide-y divide-slate-100">
           <Field label="Manager Approval Sign-Off" value={isApproved ? "Approved & Verified" : "Pending Approval"} tone={isApproved ? "emerald" : "amber"} icon={ClipboardCheck} />
           <Field label="Selected Document Format" value={`${selectedFormat} (Active from Generate Page)`} tone="violet" icon={FileText} />
-          <Field label="Client Email (To: Primary Payer)" value={emailSent ? `Dispatched via Mail to ${recipientEmail} at ${sentTime}` : `Ready for ${recipientEmail}`} tone={emailSent ? "emerald" : "slate"} icon={Mail} />
-          <Field label="Working Employee Copy (CC)" value={emailSent ? `Dispatched to ${ccEmployeeEmail}` : `Ready for ${ccEmployeeEmail}`} tone={emailSent ? "emerald" : "slate"} icon={Users} />
-          {additionalCcEmail && <Field label="Additional CC" value={emailSent ? `Dispatched to ${additionalCcEmail}` : additionalCcEmail} tone={emailSent ? "emerald" : "slate"} icon={AtSign} />}
-          <Field label="Client Web Portal" value={portalSent ? `Published to ${clientName} Portal` : "Pending upload"} tone={portalSent ? "emerald" : "slate"} icon={UserCircle2} />
-          <Field label="SAP / NetSuite ERP Gateway" value={erpSent ? "HTTP 200 OK &middot; Document Posted" : "Pending API push"} tone={erpSent ? "emerald" : "slate"} icon={Database} />
-          <Field label="Delivery Audit Log" value={emailSent || portalSent ? `Authorized by ${senderName} (${senderEmail})` : "\u2014"} tone={emailSent || portalSent ? "sky" : "slate"} icon={ShieldCheck} />
+          <Field
+            label="Client Email (To: Primary Payer)"
+            value={
+              emailSent
+                ? `Sent via ${emailReceipt?.sent_via || "mail"} to ${emailReceipt?.to || recipientEmail}${sentTime ? ` at ${sentTime}` : ""}`
+                : emailHandoverPending
+                ? `Compose opened for ${emailReceipt?.to || recipientEmail} — awaiting Send confirmation`
+                : `Ready for ${recipientEmail || "recipient"}`
+            }
+            tone={emailSent ? "emerald" : emailHandoverPending ? "amber" : "slate"}
+            icon={Mail}
+          />
+          <Field
+            label="Working Employee Copy (CC)"
+            value={emailSent ? `Included in ${emailReceipt?.sent_via || "dispatch"} (${ccEmployeeEmail || "none"})` : `Ready for ${ccEmployeeEmail || "none"}`}
+            tone={emailSent ? "emerald" : "slate"}
+            icon={Users}
+          />
+          {additionalCcEmail && (
+            <Field label="Additional CC" value={emailSent ? `Dispatched to ${additionalCcEmail}` : additionalCcEmail} tone={emailSent ? "emerald" : "slate"} icon={AtSign} />
+          )}
+          <Field
+            label="Client Web Portal"
+            value={portalSent ? `Published to ${portalReceipt?.client_name || clientName} Portal (${formatActivityTime(portalReceipt?.published_at)})` : "Pending publish"}
+            tone={portalSent ? "emerald" : "slate"}
+            icon={UserCircle2}
+          />
+          <Field
+            label="SAP / NetSuite ERP Gateway"
+            value={erpSent ? `${erpReceipt?.webhook_status || "EDI 810 Staged"} · Ref ${erpReceipt?.reference_id || invoiceId}` : "Pending ERP sync"}
+            tone={erpSent ? "emerald" : "slate"}
+            icon={Database}
+          />
+          <Field
+            label="Delivery Audit Log"
+            value={emailSent || portalSent || erpSent ? `Authorized by ${senderName} (${senderEmail})` : "\u2014"}
+            tone={emailSent || portalSent || erpSent ? "sky" : "slate"}
+            icon={ShieldCheck}
+          />
         </div>
       </Card>
     </div>
@@ -3401,204 +3441,217 @@ function Pipeline({
 /*  ANALYTICS                                                         */
 /* ---------------------------------------------------------------- */
 
-function Analytics({ workflowResult, onNavigate, onStage }) {
+function Analytics({ onNavigate, onStage }) {
   const { user: currentUser } = useAuth();
-  const [dashboardData, setDashboardData] = useState(() => getUserDashboardData(currentUser?.email));
+  const [analytics, setAnalytics] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadAnalytics = async () => {
+    try {
+      const data = await getAnalytics();
+      setAnalytics(data);
+    } catch (err) {
+      console.warn("Analytics load notice:", err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    setDashboardData(getUserDashboardData(currentUser?.email));
-    function handleUpdate() {
-      setDashboardData(getUserDashboardData(currentUser?.email));
-    }
+    loadAnalytics();
+    const handleUpdate = () => loadAnalytics();
     window.addEventListener("invoiceos_data_updated", handleUpdate);
     return () => window.removeEventListener("invoiceos_data_updated", handleUpdate);
   }, [currentUser?.email]);
 
-  const invoices = dashboardData?.invoices || [];
-  const activeExtracted = workflowResult?.workflow?.intake?.extracted_json;
-  const activeInvoice = workflowResult?.workflow?.invoice;
-
-  const totalInvoicesCount = dashboardData?.todayInvoices || invoices.length || (activeExtracted ? 1 : 0);
-  const totalRevenue = dashboardData?.totalRevenue || invoices.reduce((acc, i) => acc + (Number(i.amount) || 0), 0) || (activeExtracted?.net_pay ? Number(activeExtracted.net_pay) : 0);
-  const pendingCount = invoices.filter((i) => i.status !== "Dispatched").length;
-  const dispatchedCount = invoices.filter((i) => i.status === "Dispatched").length;
-
-  // Build live client accounts list from user records
-  const clientMap = {};
-  if (invoices.length > 0) {
-    invoices.forEach((inv) => {
-      const c = inv.client || "Client Organization";
-      if (!clientMap[c]) clientMap[c] = { client: c, invoices: 0, revenue: 0, accuracy: "98.8%", status: "Active" };
-      clientMap[c].invoices += 1;
-      clientMap[c].revenue += Number(inv.amount) || 0;
-    });
-  } else if (activeExtracted?.client_name) {
-    clientMap[activeExtracted.client_name] = {
-      client: activeExtracted.client_name,
-      invoices: 1,
-      revenue: Number(activeExtracted.net_pay) || 17130,
-      accuracy: "98.5%",
-      status: "Active"
-    };
-  } else {
-    clientMap["Nova Retail Pvt Ltd"] = { client: "Nova Retail Pvt Ltd", invoices: 1, revenue: 17130, accuracy: "98.5%", status: "Active" };
-  }
-  const clientStats = Object.values(clientMap);
-
-  // Live AED revenue trends
-  const revBase = totalRevenue > 0 ? Math.round(totalRevenue / 1000) : 17;
-  const dynamicMonthlyTrend = [
-    { month: "Mar", revenue: Math.max(12, revBase - 6), fraud: 0 },
-    { month: "Apr", revenue: Math.max(14, revBase - 4), fraud: 1 },
-    { month: "May", revenue: Math.max(15, revBase - 2), fraud: 0 },
-    { month: "Jun", revenue: Math.max(16, revBase - 1), fraud: 0 },
-    { month: "Jul", revenue: Math.max(16, revBase), fraud: 0 },
-    { month: "Aug", revenue: Math.max(17, revBase), fraud: 0 },
-  ];
-
-  const agentProcessingTimes = [
-    { stage: "Upload", seconds: 0.8 },
-    { stage: "Intake", seconds: 1.2 },
-    { stage: "Validation", seconds: 0.5 },
-    { stage: "Reasoning", seconds: 0.6 },
-    { stage: "AutoResolve", seconds: 0.4 },
-    { stage: "Fraud", seconds: 0.5 },
-    { stage: "Invoice", seconds: 0.9 },
-    { stage: "Approval", seconds: 0.3 },
-    { stage: "Dispatch", seconds: 0.8 },
-  ];
+  const currency = analytics?.currency || "AED";
+  const clientStats = analytics?.client_stats || [];
+  const agentLatencies = analytics?.agent_latencies || [];
+  const recentTrend = analytics?.recent_trend || [];
+  const recentRuns = analytics?.recent_runs || [];
 
   return (
     <div className="space-y-5">
-      <SectionHeading title="Live Pipeline Analytics" subtitle="Real-time performance, revenue metrics, and agent audit telemetry" icon={BarChart3} />
+      <SectionHeading title="Live Pipeline Analytics" subtitle="Real metrics computed from your SQLite database & timed pipeline runs" icon={BarChart3} />
 
-      {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <Card className="p-4">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase">Today's Invoices</p>
-          <p className="text-xl font-bold text-slate-800 mt-1 font-mono">{totalInvoicesCount}</p>
-          <span className="text-[10px] text-emerald-600 font-semibold">{dispatchedCount} Dispatched</span>
+          <p className="text-[11px] font-semibold text-slate-400 uppercase">Total Invoices</p>
+          <p className="text-xl font-bold text-slate-800 mt-1 font-mono">{analytics?.total_invoices ?? 0}</p>
+          <span className="text-[10px] text-emerald-600 font-semibold">{analytics?.dispatched ?? 0} Dispatched</span>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase">Pending Review</p>
-          <p className="text-xl font-bold text-amber-600 mt-1 font-mono">{pendingCount}</p>
-          <span className="text-[10px] text-slate-400">Needs Sign-off</span>
+          <p className="text-[11px] font-semibold text-slate-400 uppercase">Pending Dispatch</p>
+          <p className="text-xl font-bold text-amber-600 mt-1 font-mono">{analytics?.pending ?? 0}</p>
+          <span className="text-[10px] text-slate-400">{analytics?.today_invoices ?? 0} Created Today</span>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase">Total Revenue</p>
-          <p className="text-xl font-extrabold text-violet-700 mt-1 font-mono">AED {totalRevenue.toLocaleString()}</p>
-          <span className="text-[10px] text-emerald-600 font-semibold">+100% Verified</span>
+          <p className="text-[11px] font-semibold text-slate-400 uppercase">Verified Revenue</p>
+          <p className="text-lg font-extrabold text-violet-700 mt-1 font-mono truncate">{analytics?.revenue || `${currency} 0`}</p>
+          <span className="text-[10px] text-slate-400">Sum of Stored Invoices</span>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase">AI Accuracy</p>
-          <p className="text-xl font-bold text-emerald-600 mt-1 font-mono">98.6%</p>
-          <span className="text-[10px] text-slate-400">Across 9 Agents</span>
+          <p className="text-[11px] font-semibold text-slate-400 uppercase">Avg Trust Score</p>
+          <p className="text-xl font-bold text-emerald-600 mt-1 font-mono">{analytics?.ai_accuracy || "0%"}</p>
+          <span className="text-[10px] text-slate-400">Computed Score</span>
         </Card>
         <Card className="p-4">
-          <p className="text-[11px] font-semibold text-slate-400 uppercase">Fraud Alerts</p>
-          <p className="text-xl font-bold text-emerald-600 mt-1 font-mono">0</p>
-          <span className="text-[10px] text-emerald-600 font-semibold">Zero Anomalies</span>
+          <p className="text-[11px] font-semibold text-slate-400 uppercase">Fraud / Rejections</p>
+          <p className="text-xl font-bold text-rose-600 mt-1 font-mono">{analytics?.fraud_alerts ?? 0} / {analytics?.rejected_uploads ?? 0}</p>
+          <span className="text-[10px] text-slate-400">Alerts / Bad Docs</span>
         </Card>
         <Card className="p-4">
           <p className="text-[11px] font-semibold text-slate-400 uppercase">Avg Pipeline Time</p>
-          <p className="text-xl font-bold text-sky-600 mt-1 font-mono">5.8s</p>
-          <span className="text-[10px] text-slate-400">End-to-End</span>
+          <p className="text-xl font-bold text-sky-600 mt-1 font-mono">{analytics?.processing_time || "0s"}</p>
+          <span className="text-[10px] text-slate-400">Measured Execution</span>
         </Card>
       </div>
 
-      {/* Charts Grid */}
       <div className="grid lg:grid-cols-2 gap-5">
-        {/* Revenue Trend Chart */}
         <Card className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <Eyebrow>Financial Overview</Eyebrow>
-              <h3 className="text-sm font-bold text-slate-800">Monthly Revenue Stream (AED '000s)</h3>
+              <Eyebrow>Invoice Amounts</Eyebrow>
+              <h3 className="text-sm font-bold text-slate-800">Processed Invoice Values ({currency})</h3>
             </div>
             <span className="text-xs font-semibold text-violet-700 bg-violet-50 px-2.5 py-1 rounded-full border border-violet-200 font-mono">
-              AED {totalRevenue.toLocaleString()} Total
+              {analytics?.revenue || `${currency} 0`}
             </span>
           </div>
-          <ResponsiveContainer width="100%" height={210}>
-            <AreaChart data={dynamicMonthlyTrend}>
-              <defs>
-                <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#7c3aed" stopOpacity={0.3} />
-                  <stop offset="100%" stopColor="#7c3aed" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <Tooltip formatter={(v) => [`AED ${v}k`, "Verified Revenue"]} />
-              <Area type="monotone" dataKey="revenue" stroke="#7c3aed" strokeWidth={2.5} fill="url(#revGrad)" />
-            </AreaChart>
-          </ResponsiveContainer>
+          {recentTrend.length > 0 ? (
+            <ResponsiveContainer width="100%" height={210}>
+              <AreaChart data={recentTrend}>
+                <defs>
+                  <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#7c3aed" stopOpacity={0.3} />
+                    <stop offset="100%" stopColor="#7c3aed" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <Tooltip formatter={(v) => [`${currency} ${Number(v).toLocaleString()}`, "Amount"]} />
+                <Area type="monotone" dataKey="revenue" stroke="#7c3aed" strokeWidth={2.5} fill="url(#revGrad)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[210px] flex items-center justify-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              {loading ? "Loading..." : "No processed invoices yet."}
+            </div>
+          )}
         </Card>
 
-        {/* Multi-Agent Latency Chart */}
         <Card className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <Eyebrow>Agent Orchestration</Eyebrow>
-              <h3 className="text-sm font-bold text-slate-800">Processing Latency per Agent (Seconds)</h3>
+              <Eyebrow>Real Agent Timings</Eyebrow>
+              <h3 className="text-sm font-bold text-slate-800">Measured Latency per Agent (ms)</h3>
             </div>
             <span className="text-xs font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-200">
-              9 Active Agents
+              Backend Telemetry
             </span>
           </div>
-          <ResponsiveContainer width="100%" height={210}>
-            <BarChart data={agentProcessingTimes}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="stage" tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-              <Tooltip formatter={(v) => [`${v}s`, "Latency"]} />
-              <Bar dataKey="seconds" radius={[6, 6, 0, 0]} fill="#0284c7" />
-            </BarChart>
-          </ResponsiveContainer>
+          {agentLatencies.length > 0 ? (
+            <ResponsiveContainer width="100%" height={210}>
+              <BarChart data={agentLatencies}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <XAxis dataKey="stage" tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
+                <Tooltip formatter={(v) => [`${v} ms`, "Measured Latency"]} />
+                <Bar dataKey="ms" radius={[6, 6, 0, 0]} fill="#0284c7" />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[210px] flex items-center justify-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              Run at least one valid document through the pipeline to record agent timings.
+            </div>
+          )}
         </Card>
       </div>
 
-      {/* Top Client Accounts Table */}
+      {/* Client Accounts Table */}
       <Card className="p-5">
         <div className="flex items-center justify-between mb-3">
           <div>
             <Eyebrow>Client Ledger</Eyebrow>
-            <h3 className="text-sm font-bold text-slate-800">Active Billed Client Organizations</h3>
+            <h3 className="text-sm font-bold text-slate-800">Billed Client Organizations</h3>
           </div>
-          <span className="text-xs text-slate-400 font-mono">{clientStats.length} Client Accounts</span>
+          <span className="text-xs text-slate-400 font-mono">{clientStats.length} Account(s)</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
-                <th className="py-2.5 px-3">Client Organization</th>
-                <th className="py-2.5 px-3 text-center">Invoices Processed</th>
-                <th className="py-2.5 px-3 text-right">Total Billed (AED)</th>
-                <th className="py-2.5 px-3 text-center">Validation Accuracy</th>
-                <th className="py-2.5 px-3 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {clientStats.map((c) => (
-                <tr key={c.client} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3 px-3 font-bold text-slate-800 flex items-center gap-2">
-                    <div className="p-1.5 rounded-lg bg-violet-50 text-violet-600"><Building2 className="w-3.5 h-3.5" /></div>
-                    {c.client}
-                  </td>
-                  <td className="py-3 px-3 text-center font-mono font-medium text-slate-700">{c.invoices}</td>
-                  <td className="py-3 px-3 text-right font-mono font-bold text-violet-700">AED {c.revenue.toLocaleString()}</td>
-                  <td className="py-3 px-3 text-center font-semibold text-emerald-600">{c.accuracy}</td>
-                  <td className="py-3 px-3 text-right">
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      Active Account
-                    </span>
-                  </td>
+        {clientStats.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                  <th className="py-2.5 px-3">Client Organization</th>
+                  <th className="py-2.5 px-3 text-center">Invoices</th>
+                  <th className="py-2.5 px-3 text-right">Total Billed</th>
+                  <th className="py-2.5 px-3 text-center">Avg Validation Confidence</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {clientStats.map((c) => (
+                  <tr key={c.client} className="hover:bg-slate-50/60">
+                    <td className="py-3 px-3 font-bold text-slate-800">{c.client}</td>
+                    <td className="py-3 px-3 text-center font-mono text-slate-700">{c.invoices}</td>
+                    <td className="py-3 px-3 text-right font-mono font-bold text-violet-700">{c.currency} {Number(c.revenue).toLocaleString()}</td>
+                    <td className="py-3 px-3 text-center font-semibold text-emerald-600">{c.accuracy}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400 py-4">No client accounts recorded yet.</p>
+        )}
+      </Card>
+
+      {/* Pipeline Runs Audit Log (including rejected non-invoice documents) */}
+      <Card className="p-5">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <Eyebrow>Document Intake Audit</Eyebrow>
+            <h3 className="text-sm font-bold text-slate-800">Recent Pipeline Runs &amp; Rejected Uploads</h3>
+          </div>
+          <button
+            onClick={() => { if (onNavigate) onNavigate("pipeline"); if (onStage) onStage(0); }}
+            className="text-xs font-semibold text-violet-600 hover:text-violet-800 cursor-pointer"
+          >
+            + Process Document
+          </button>
         </div>
+        {recentRuns.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                  <th className="py-2 px-3">File</th>
+                  <th className="py-2 px-3">Outcome</th>
+                  <th className="py-2 px-3">Details / Rejection Reason</th>
+                  <th className="py-2 px-3 text-right">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {recentRuns.map((r) => (
+                  <tr key={r.run_id}>
+                    <td className="py-2.5 px-3 font-mono text-slate-700">{r.filename || "Document"}</td>
+                    <td className="py-2.5 px-3">
+                      <Badge tone={r.is_valid ? "emerald" : "rose"}>
+                        {r.is_valid ? `Valid (Trust ${r.trust_score}%)` : "Rejected"}
+                      </Badge>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-500">
+                      {r.is_valid ? `Fraud Risk: ${r.fraud_risk || "LOW"}` : r.rejection_reason}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-500">{r.total_ms} ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400 py-4">No pipeline runs logged yet.</p>
+        )}
       </Card>
     </div>
   );
@@ -3608,73 +3661,45 @@ function Analytics({ workflowResult, onNavigate, onStage }) {
 /*  AI ASSISTANT                                                      */
 /* ---------------------------------------------------------------- */
 
-function Assistant({ workflowResult, onNavigate, onStage }) {
+function Assistant({ workflowResult }) {
   const { user: currentUser } = useAuth();
-  const [dashboardData] = useState(() => getUserDashboardData(currentUser?.email));
-  const latestStored = dashboardData?.invoices?.[0];
-  const activeExtracted = workflowResult?.workflow?.intake?.extracted_json;
-  const activeInvoice = workflowResult?.workflow?.invoice;
-  const approval = workflowResult?.workflow?.approval;
-  const fraud = workflowResult?.workflow?.fraud;
-
-  const empName = activeExtracted?.employee_name || latestStored?.employee || "Carlos Smith";
-  const empId = activeExtracted?.employee_id || latestStored?.empId || "EMP10001";
-  const clientName = activeExtracted?.client_name || latestStored?.client || "Emirates Steel Industries LLC";
-  const invoiceId = activeInvoice?.invoice_id || latestStored?.id || "INV-2026-10001";
-  const totalAmount = activeExtracted?.net_pay || latestStored?.amount || 17130;
-  const workingDays = activeExtracted?.working_days || latestStored?.workingDays || 21;
-  const overtimeHours = activeExtracted?.overtime_hours || latestStored?.overtimeHours || 5.5;
-  const selectedFormat = activeInvoice?.selected_format || "PDF";
-  const approvalStatus = approval?.decision === "approved" ? "Approved by Billing Manager" : "Pending Human Sign-off";
-
-  function handleSmartReply(prompt) {
-    const p = prompt.toLowerCase();
-
-    if (p.includes("explain") || p.includes("invoice") || p.includes("breakdown") || p.includes("rate")) {
-      return `Tax Invoice ${invoiceId} for ${empName} (${empId}) at ${clientName} covers ${workingDays} standard working days (@ AED 800/day = AED ${(workingDays * 800).toLocaleString()}) and ${overtimeHours} approved overtime hours (AED ${Math.round(overtimeHours * 60).toLocaleString()}), totaling AED ${Number(totalAmount).toLocaleString()}. Status: ${approvalStatus}. Format: ${selectedFormat}.`;
-    }
-
-    if (p.includes("fraud") || p.includes("risk") || p.includes("ghost") || p.includes("duplicate")) {
-      return `The Fraud Detection Agent screened ${empName} (${clientName}) with a Risk Score of ${fraud?.risk_score || 8}/100 (${fraud?.fraud_risk || "LOW RISK"}). All 3 checks passed: Zero duplicate submissions, no impossible shift overlaps, and biometric employment logs verified.`;
-    }
-
-    if (p.includes("summary") || p.includes("week") || p.includes("total") || p.includes("revenue")) {
-      const invCount = dashboardData?.todayInvoices || dashboardData?.invoices?.length || 1;
-      const rev = dashboardData?.totalRevenue || Number(totalAmount) || 17130;
-      return `Platform Summary for ${currentUser?.name || "Billing Team"}:\n• Total Today's Invoices: ${invCount}\n• Total Verified Revenue: AED ${rev.toLocaleString()}\n• Active Client: ${clientName}\n• Active Employee: ${empName}\n• Current Selected Format: ${selectedFormat}\n• Multi-channel Dispatch: Ready & Verified.`;
-    }
-
-    if (p.includes("dispatch") || p.includes("mail") || p.includes("email") || p.includes("recipient") || p.includes("format")) {
-      return `Dispatch Configuration for ${invoiceId}:\n• Primary Recipient: billing@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10)}.com\n• CC Employee: ${empName.toLowerCase().replace(/[^a-z]/g, ".")}@${clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10)}.com\n• Active Download Format: ${selectedFormat} (${selectedFormat === "PDF" ? `${invoiceId}_TaxInvoice.pdf` : selectedFormat === "Excel" ? `Timesheet_Ledger_${invoiceId}.csv` : `${invoiceId}_ERP_Payload.json`})\n• Status: Direct Gmail & Multi-channel Webhook routing active.`;
-    }
-
-    if (p.includes("compare") || p.includes("month") || p.includes("trend")) {
-      return `Revenue Comparison: August 2026 performance stands at AED ${Number(totalAmount).toLocaleString()} with 100% validation accuracy and 0 fraud flags. Overall month-over-month billing is pacing steadily with net zero disputed hours.`;
-    }
-
-    return `I am analyzing the live pipeline for ${clientName} & employee ${empName}. You can ask me to explain invoice ${invoiceId}, check fraud telemetry, review overtime calculations, or check dispatch delivery status.`;
-  }
+  const activeInvoiceId = workflowResult?.workflow?.invoice?.invoice_id || null;
+  const activeClient = workflowResult?.workflow?.intake?.extracted_json?.client_name;
 
   const [messages, setMessages] = useState([
     {
       from: "bot",
-      text: `Hi ${currentUser?.name || "there"}! I am your AI Assistant grounded in your active pipeline for ${clientName}. Ask me about invoice ${invoiceId}, overtime calculation, fraud checks, or revenue summaries.`
+      text: `Hi ${currentUser?.name || "there"}! Ask me about your stored invoices, validation checks, fraud risk scores, dispatch status, or revenue totals.`
     },
   ]);
   const [input, setInput] = useState("");
+  const [asking, setAsking] = useState(false);
 
-  function send(text) {
-    const t = text ?? input;
-    if (!t.trim()) return;
-    setMessages((m) => [...m, { from: "user", text: t }, { from: "bot", text: handleSmartReply(t) }]);
+  async function send(text) {
+    const t = (text ?? input).trim();
+    if (!t || asking) return;
+    setMessages((m) => [...m, { from: "user", text: t }]);
     setInput("");
+    setAsking(true);
+
+    try {
+      const res = await queryAssistantApi(t, activeInvoiceId);
+      setMessages((m) => [...m, { from: "bot", text: res?.answer || "No answer returned." }]);
+    } catch (err) {
+      setMessages((m) => [
+        ...m,
+        { from: "bot", text: `Error querying assistant: ${err?.response?.data?.detail || err.message}` },
+      ]);
+    } finally {
+      setAsking(false);
+    }
   }
 
   const quickQuestions = [
-    { label: `Explain ${invoiceId}`, icon: FileText, q: `Explain the billing breakdown for ${invoiceId}` },
-    { label: `Fraud check on ${empName}`, icon: ShieldAlert, q: `Show fraud screening results for ${empName}` },
-    { label: "Summary & Revenue (AED)", icon: Sparkles, q: "Give me a summary of total invoices and verified revenue" },
-    { label: `Dispatch & ${selectedFormat} Format`, icon: Send, q: `What is the dispatch status and selected ${selectedFormat} document format?` },
+    { label: "Explain latest invoice", icon: FileText, q: activeInvoiceId ? `Explain invoice ${activeInvoiceId}` : "Explain my latest invoice" },
+    { label: "Validation checks", icon: CheckCircle2, q: "Show validation issues and checks" },
+    { label: "Fraud risk check", icon: ShieldAlert, q: "Show fraud risk analysis" },
+    { label: "Account summary", icon: Sparkles, q: "Give me a summary of total invoices and verified revenue" },
   ];
 
   return (
@@ -3685,12 +3710,14 @@ function Assistant({ workflowResult, onNavigate, onStage }) {
             <Sparkles className="w-4 h-4" />
           </div>
           <div>
-            <p className="text-sm font-bold text-slate-800">InvoiceOS AI Reasoning Assistant</p>
-            <p className="text-xs text-slate-400">Grounded in live document: <strong className="text-violet-700">{clientName} &middot; {empName}</strong></p>
+            <p className="text-sm font-bold text-slate-800">InvoiceOS AI Assistant</p>
+            <p className="text-xs text-slate-400">
+              Grounded in your SQLite workspace records {activeClient ? `(${activeClient})` : ""}
+            </p>
           </div>
         </div>
         <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/70 px-2.5 py-1 rounded-full border border-emerald-200">
-          Live Model Connected
+          DB Grounded
         </span>
       </div>
 
@@ -3708,7 +3735,6 @@ function Assistant({ workflowResult, onNavigate, onStage }) {
         ))}
       </div>
 
-      {/* Quick Action Chips */}
       <div className="px-5 pt-2 pb-3 flex gap-2 overflow-x-auto border-t border-slate-100 bg-slate-50/30">
         {quickQuestions.map((q) => (
           <button
@@ -3721,18 +3747,18 @@ function Assistant({ workflowResult, onNavigate, onStage }) {
         ))}
       </div>
 
-      {/* Message Input */}
       <div className="p-4 border-t border-slate-200 bg-white flex items-center gap-2">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && send()}
-          placeholder={`Ask anything about ${clientName}, ${invoiceId}, approvals, or revenue...`}
+          placeholder="Ask about your invoices, validation checks, fraud risk, or totals..."
           className="flex-1 text-xs bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 outline-none focus:ring-2 focus:ring-violet-200 focus:border-violet-400"
         />
         <button
           onClick={() => send()}
-          className="bg-violet-600 hover:bg-violet-700 text-white p-2.5 rounded-xl shadow-sm transition-colors cursor-pointer"
+          disabled={asking}
+          className="bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white p-2.5 rounded-xl shadow-sm transition-colors cursor-pointer"
         >
           <Send className="w-4 h-4" />
         </button>
@@ -3745,100 +3771,93 @@ function Assistant({ workflowResult, onNavigate, onStage }) {
 /*  CLIENT PORTAL                                                     */
 /* ---------------------------------------------------------------- */
 
-function ClientPortal({ onNavigate, onStage, workflowResult }) {
+function ClientPortal({ onNavigate, onStage, workflowResult, setWorkflowResult }) {
   const { user: currentUser } = useAuth();
-  const [dashboardData] = useState(() => getUserDashboardData(currentUser?.email));
+  const [invoices, setInvoices] = useState([]);
   const [activeTab, setActiveTab] = useState("Track Invoice");
 
-  const latestStored = dashboardData?.invoices?.[0];
+  useEffect(() => {
+    const loadPortal = () => {
+      getInvoices()
+        .then((res) => setInvoices(res?.invoices || []))
+        .catch((err) => console.warn("ClientPortal load notice:", err.message));
+    };
+    loadPortal();
+    window.addEventListener("invoiceos_data_updated", loadPortal);
+    return () => window.removeEventListener("invoiceos_data_updated", loadPortal);
+  }, [currentUser?.email]);
+
+  const latestRow = invoices[0];
   const activeExtracted = workflowResult?.workflow?.intake?.extracted_json;
   const activeInvoice = workflowResult?.workflow?.invoice;
   const approval = workflowResult?.workflow?.approval;
 
-  const empName = activeExtracted?.employee_name || latestStored?.employee || "Carlos Smith";
-  const empId = activeExtracted?.employee_id || latestStored?.empId || "EMP10001";
-  const clientName = activeExtracted?.client_name || latestStored?.client || "Emirates Steel Industries LLC";
-  const invoiceId = activeInvoice?.invoice_id || latestStored?.id || "INV-2026-10001";
-  const totalAmount = activeExtracted?.net_pay || latestStored?.amount || 17130;
-  const month = activeExtracted?.month || latestStored?.month || "August 2026";
-  const selectedFormat = activeInvoice?.selected_format || "PDF";
-  const isApproved = approval?.decision === "approved" || latestStored?.status === "Dispatched";
-  const isDispatched = latestStored?.status === "Dispatched";
+  const empName = activeExtracted?.employee_name || activeExtracted?.vendor_name || latestRow?.employee_name || latestRow?.vendor_name || "No Active Record";
+  const empId = activeExtracted?.employee_id || activeExtracted?.invoice_number || latestRow?.employee_id || "-";
+  const clientName = activeExtracted?.client_name || latestRow?.client_name || "No Client Selected";
+  const invoiceId = activeInvoice?.invoice_id || latestRow?.id || "-";
+  const currency = activeInvoice?.currency || activeExtracted?.currency || latestRow?.currency || "AED";
+  const totalAmount = activeExtracted?.net_pay ?? latestRow?.net_pay ?? 0;
+  const month = activeExtracted?.month || activeExtracted?.invoice_date || latestRow?.period || "-";
+  const selectedFormat = activeInvoice?.selected_format || latestRow?.selected_format || "PDF";
+  const activeRow = invoices.find((i) => i.id === invoiceId) || latestRow;
+  const isApproved = (approval?.decision || activeRow?.approval_decision) === "approved" || activeRow?.status === "Dispatched";
+  const isDispatched = activeRow?.status === "Dispatched";
+  const isPortalPublished = Boolean(activeRow?.dispatch_json?.portal?.published || workflowResult?.workflow?.dispatch?.portal?.published);
 
   const clientActions = [
-    {
-      label: "Track Invoice",
-      icon: Eye,
-      title: `Invoice Tracking: ${invoiceId}`,
-      desc: "Monitor end-to-end lifecycle from timesheet intake to final multi-channel dispatch.",
-    },
-    {
-      label: "Download Invoice",
-      icon: Download,
-      title: `Download Document Package (${selectedFormat})`,
-      desc: `Download verified invoice directly in your selected format (${selectedFormat}) with attached GL breakdowns.`,
-    },
-    {
-      label: "Approve Invoice",
-      icon: ClipboardCheck,
-      title: "Client / Manager Sign-Off",
-      desc: "Review timesheet compliance, policy cross-checks, and sign off for multi-channel dispatch.",
-    },
-    {
-      label: "Upload Timesheet",
-      icon: FolderUp,
-      title: "Submit New Timesheet Document",
-      desc: "Upload multi-format timesheets (Excel, PDF, scanned image, or text) to start automatic processing.",
-    },
-    {
-      label: "Raise Query",
-      icon: MessageSquare,
-      title: "Ask AI Assistant",
-      desc: "Ask interactive questions regarding overtime rates, working days, or compliance verification.",
-    },
+    { label: "Track Invoice", icon: Eye },
+    { label: "Download Invoice", icon: Download },
+    { label: "Approve Invoice", icon: ClipboardCheck },
+    { label: "Upload Document", icon: FolderUp },
+    { label: "Raise Query", icon: MessageSquare },
   ];
+
+  function downloadForInvoice(invId, fmt, amt, curr, cName) {
+    if (!invId || invId === "-") return;
+    if (fmt === "Excel") {
+      const csvData = `Item,Description,Amount (${curr})\n1,"Invoice ${invId} - ${cName}",${Number(amt || 0).toFixed(2)}\n`;
+      const blob = new Blob([csvData], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `Timesheet_Ledger_${invId}.csv`;
+      a.click();
+    } else if (fmt === "ERP Format") {
+      const erpBlob = new Blob([JSON.stringify({ InvoiceId: invId, Client: cName, Currency: curr, Amount: amt }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(erpBlob);
+      a.download = `${invId}_ERP_Payload.json`;
+      a.click();
+    } else {
+      const a = document.createElement("a");
+      a.href = `http://127.0.0.1:8000/generated_invoices/${invId}.pdf`;
+      a.target = "_blank";
+      a.download = `${invId}_TaxInvoice.pdf`;
+      a.click();
+    }
+  }
 
   function handleActionClick(actionLabel) {
     setActiveTab(actionLabel);
 
-    if (actionLabel === "Upload Timesheet") {
+    if (actionLabel === "Upload Document") {
       if (onNavigate) onNavigate("pipeline");
       if (onStage) onStage(0);
     } else if (actionLabel === "Approve Invoice") {
+      if (!workflowResult && latestRow && setWorkflowResult) setWorkflowResult(dbRowToWorkflow(latestRow));
       if (onNavigate) onNavigate("pipeline");
       if (onStage) onStage(7);
     } else if (actionLabel === "Raise Query") {
       if (onNavigate) onNavigate("assistant");
     } else if (actionLabel === "Download Invoice") {
-      // Trigger download in selected format
-      if (selectedFormat === "Excel") {
-        const csvData = `Item,GL Account,Cost Center,Description,Quantity,Unit Rate (AED),Amount (AED),Tax Code\n1,4100-CONSULTING,CC-POS-MIG,Standard Consulting Services,21 Days,800.00,16800.00,VAT_ZERO\n2,4110-OVERTIME,CC-POS-MIG,Approved Overtime,5.5 Hrs,60.00,330.00,VAT_ZERO\nTotal,,,,,,${totalAmount},\n`;
-        const blob = new Blob([csvData], { type: "text/csv" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `Timesheet_Ledger_${invoiceId}.csv`;
-        a.click();
-      } else if (selectedFormat === "ERP Format") {
-        const erpBlob = new Blob([JSON.stringify({ InvoiceId: invoiceId, Client: clientName, Amount: totalAmount }, null, 2)], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(erpBlob);
-        a.download = `${invoiceId}_ERP_Payload.json`;
-        a.click();
-      } else {
-        const a = document.createElement("a");
-        a.href = `http://127.0.0.1:8000/generated_invoices/${invoiceId}.pdf`;
-        a.target = "_blank";
-        a.download = `${invoiceId}_TaxInvoice.pdf`;
-        a.click();
-      }
+      downloadForInvoice(invoiceId, selectedFormat, totalAmount, currency, clientName);
     }
   }
 
   return (
     <div className="space-y-5">
-      <SectionHeading title="Client Billing & Accounts Portal" subtitle="Self-service invoice tracking, sign-offs, and ledger downloads" icon={UserCircle2} />
+      <SectionHeading title="Client Billing & Accounts Portal" subtitle="Self-service invoice tracking, sign-offs, and document downloads" icon={UserCircle2} />
 
-      {/* Client Overview Banner */}
       <Card className="p-5 bg-gradient-to-r from-slate-900 to-violet-950 text-white border-0 shadow-md">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -3846,21 +3865,22 @@ function ClientPortal({ onNavigate, onStage, workflowResult }) {
               <Building2 className="w-4 h-4" /> Client Accounts Payable
             </div>
             <h2 className="text-xl font-bold text-white mt-1">{clientName}</h2>
-            <p className="text-xs text-slate-300 mt-0.5">Primary Contact: billing@{clientName.toLowerCase().replace(/[^a-z]/g, "").slice(0, 10)}.com</p>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Active Invoice: {invoiceId}{isPortalPublished ? " · Published on Client Portal" : ""}
+            </p>
           </div>
           <div className="flex items-center gap-4 text-right">
             <div>
               <p className="text-[11px] text-slate-400 uppercase">Active Net Due</p>
-              <p className="text-2xl font-extrabold text-white font-mono">AED {Number(totalAmount).toLocaleString()}</p>
+              <p className="text-2xl font-extrabold text-white font-mono">{currency} {Number(totalAmount).toLocaleString()}</p>
             </div>
             <span className={`px-3 py-1 text-xs font-bold rounded-full ${isDispatched ? "bg-emerald-500 text-white" : isApproved ? "bg-sky-500 text-white" : "bg-amber-400 text-slate-900"}`}>
-              {isDispatched ? "✓ Dispatched" : isApproved ? "✓ Approved" : "Pending Sign-off"}
+              {invoiceId === "-" ? "No Invoice" : isDispatched ? "Dispatched" : isApproved ? "Approved" : "Pending Sign-off"}
             </span>
           </div>
         </div>
       </Card>
 
-      {/* Action Switcher Tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {clientActions.map((a) => (
           <button
@@ -3880,8 +3900,7 @@ function ClientPortal({ onNavigate, onStage, workflowResult }) {
         ))}
       </div>
 
-      {/* Active Tab Card View */}
-      {activeTab === "Track Invoice" && (
+      {activeTab === "Track Invoice" && invoiceId !== "-" && (
         <Card className="p-6 border border-slate-200 shadow-sm bg-white space-y-4 animate-fadeIn">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
@@ -3893,12 +3912,12 @@ function ClientPortal({ onNavigate, onStage, workflowResult }) {
 
           <div className="grid sm:grid-cols-4 gap-3 text-xs">
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
-              <p className="font-semibold text-slate-400 uppercase text-[10px]">Working Employee</p>
+              <p className="font-semibold text-slate-400 uppercase text-[10px]">Resource / Vendor</p>
               <p className="font-bold text-slate-800 mt-1">{empName} ({empId})</p>
             </div>
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
               <p className="font-semibold text-slate-400 uppercase text-[10px]">Net Payable</p>
-              <p className="font-bold text-violet-700 font-mono mt-1 text-sm">AED {Number(totalAmount).toLocaleString()}</p>
+              <p className="font-bold text-violet-700 font-mono mt-1 text-sm">{currency} {Number(totalAmount).toLocaleString()}</p>
             </div>
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
               <p className="font-semibold text-slate-400 uppercase text-[10px]">Selected Format</p>
@@ -3906,19 +3925,23 @@ function ClientPortal({ onNavigate, onStage, workflowResult }) {
             </div>
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
               <p className="font-semibold text-slate-400 uppercase text-[10px]">Pipeline Status</p>
-              <p className="font-bold text-emerald-600 mt-1">{isDispatched ? "Dispatched via Mail & ERP" : isApproved ? "Approved by Manager" : "Awaiting Sign-off"}</p>
+              <p className="font-bold text-emerald-600 mt-1">{isDispatched ? "Dispatched" : isApproved ? "Approved by Manager" : "Awaiting Sign-off"}</p>
             </div>
           </div>
 
           <div className="flex items-center justify-between pt-2">
             <button
-              onClick={() => { if (onNavigate) onNavigate("pipeline"); if (onStage) onStage(6); }}
+              onClick={() => {
+                if (!workflowResult && latestRow && setWorkflowResult) setWorkflowResult(dbRowToWorkflow(latestRow));
+                if (onNavigate) onNavigate("pipeline");
+                if (onStage) onStage(6);
+              }}
               className="px-3.5 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
             >
-              View Full Invoice Generator &rarr;
+              Open in Generator &rarr;
             </button>
             <button
-              onClick={() => handleActionClick("Download Invoice")}
+              onClick={() => downloadForInvoice(invoiceId, selectedFormat, totalAmount, currency, clientName)}
               className="flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" /> Download {selectedFormat}
@@ -3927,52 +3950,67 @@ function ClientPortal({ onNavigate, onStage, workflowResult }) {
         </Card>
       )}
 
-      {/* Client's Stored Invoices Table */}
       <Card className="p-5">
         <div className="flex items-center justify-between mb-3">
           <div>
-            <Eyebrow>Account Records</Eyebrow>
+            <Eyebrow>Stored Records</Eyebrow>
             <h3 className="text-sm font-bold text-slate-800">Client Invoices Ledger</h3>
           </div>
-          <span className="text-xs text-slate-400 font-mono">Currency: AED</span>
+          <span className="text-xs text-slate-400 font-mono">{invoices.length} Invoice(s)</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
-                <th className="py-2.5 px-3">Invoice ID</th>
-                <th className="py-2.5 px-3">Working Resource</th>
-                <th className="py-2.5 px-3">Billing Period</th>
-                <th className="py-2.5 px-3 text-right">Amount (AED)</th>
-                <th className="py-2.5 px-3 text-center">Status</th>
-                <th className="py-2.5 px-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {(dashboardData?.invoices || [{ id: invoiceId, employee: empName, empId, client: clientName, month, amount: totalAmount, status: isDispatched ? "Dispatched" : "Approved" }]).map((inv) => (
-                <tr key={inv.id} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3 px-3 font-bold text-slate-900 font-mono">{inv.id}</td>
-                  <td className="py-3 px-3 font-medium text-slate-700">{inv.employee}</td>
-                  <td className="py-3 px-3 text-slate-500">{inv.month}</td>
-                  <td className="py-3 px-3 text-right font-mono font-bold text-violet-700">AED {Number(inv.amount).toLocaleString()}</td>
-                  <td className="py-3 px-3 text-center">
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${inv.status === "Dispatched" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-sky-50 text-sky-700 border border-sky-200"}`}>
-                      {inv.status || "Approved"}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 text-right">
-                    <button
-                      onClick={() => handleActionClick("Download Invoice")}
-                      className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      Download
-                    </button>
-                  </td>
+        {invoices.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                  <th className="py-2.5 px-3">Invoice ID</th>
+                  <th className="py-2.5 px-3">Client</th>
+                  <th className="py-2.5 px-3">Resource / Vendor</th>
+                  <th className="py-2.5 px-3">Period</th>
+                  <th className="py-2.5 px-3 text-right">Amount</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {invoices.map((inv) => (
+                  <tr key={inv.id} className="hover:bg-slate-50/60">
+                    <td className="py-3 px-3 font-bold text-slate-900 font-mono">{inv.id}</td>
+                    <td className="py-3 px-3 text-slate-700">{inv.client_name || "-"}</td>
+                    <td className="py-3 px-3 font-medium text-slate-700">{inv.employee_name || inv.vendor_name || "-"}</td>
+                    <td className="py-3 px-3 text-slate-500">{inv.period || "-"}</td>
+                    <td className="py-3 px-3 text-right font-mono font-bold text-violet-700">{inv.currency || "AED"} {Number(inv.net_pay || 0).toLocaleString()}</td>
+                    <td className="py-3 px-3 text-center">
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${inv.status === "Dispatched" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-sky-50 text-sky-700 border border-sky-200"}`}>
+                        {inv.status || "Processed"}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => {
+                          if (setWorkflowResult) setWorkflowResult(dbRowToWorkflow(inv));
+                          if (onNavigate) onNavigate("pipeline");
+                          if (onStage) onStage(6);
+                        }}
+                        className="px-2.5 py-1 bg-violet-50 hover:bg-violet-100 text-violet-700 rounded text-[11px] font-semibold cursor-pointer"
+                      >
+                        Open
+                      </button>
+                      <button
+                        onClick={() => downloadForInvoice(inv.id, inv.selected_format || "PDF", inv.net_pay, inv.currency || "AED", inv.client_name)}
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-semibold cursor-pointer"
+                      >
+                        Download
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400 py-4">No invoices recorded yet. Upload a valid invoice or timesheet to populate the portal.</p>
+        )}
       </Card>
     </div>
   );
@@ -3984,35 +4022,65 @@ function ClientPortal({ onNavigate, onStage, workflowResult }) {
 
 function Admin() {
   const { user, updateProfile } = useAuth();
-  const tabs = ["My Profile", "Clients", "Employees", "Payroll", "Business Rules", "Prompt Settings", "LLM Settings"];
+  const tabs = ["My Profile", "Clients", "Employees", "Business Rules"];
   const [tab, setTab] = useState("My Profile");
+  const [invoices, setInvoices] = useState([]);
+
+  const PRESET_ROLES = [
+    "Ops Administrator",
+    "Finance Manager",
+    "Billing Specialist",
+    "Compliance Auditor",
+    "Client Representative",
+  ];
 
   const [name, setName] = useState(user?.name || "");
   const [email, setEmail] = useState(user?.email || "");
   const [company, setCompany] = useState(user?.company || "");
-  const [role, setRole] = useState(user?.role || "Ops Administrator");
+  const initialUserRole = user?.role || "Ops Administrator";
+  const isInitialPreset = PRESET_ROLES.includes(initialUserRole);
+  const [role, setRole] = useState(isInitialPreset ? initialUserRole : "Other");
+  const [customRole, setCustomRole] = useState(isInitialPreset ? "" : initialUserRole);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     if (user) {
       setName(user.name || "");
       setEmail(user.email || "");
       setCompany(user.company || "");
-      setRole(user.role || "Ops Administrator");
+      const currentRole = user.role || "Ops Administrator";
+      if (PRESET_ROLES.includes(currentRole)) {
+        setRole(currentRole);
+        setCustomRole("");
+      } else {
+        setRole("Other");
+        setCustomRole(currentRole);
+      }
     }
+    getInvoices().then((res) => setInvoices(res?.invoices || [])).catch(() => {});
   }, [user]);
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    updateProfile({
-      name,
-      email,
-      company,
-      role,
-    });
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    setSaveError("");
+    const effectiveRole = role === "Other" ? customRole.trim() : role;
+    if (role === "Other" && !effectiveRole) {
+      setSaveError("Please enter your role designation.");
+      return;
+    }
+    try {
+      await updateProfile({ name, company, role: effectiveRole });
+      notifyActivityUpdated();
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3000);
+    } catch (err) {
+      setSaveError(err.message || "Failed to update profile");
+    }
   };
+
+  const uniqueClients = [...new Set(invoices.map((i) => i.client_name).filter(Boolean))];
+  const uniqueEmployees = [...new Set(invoices.map((i) => i.employee_name || i.vendor_name).filter(Boolean))];
 
   return (
     <div className="space-y-5">
@@ -4021,7 +4089,7 @@ function Admin() {
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`whitespace-nowrap px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+            className={`whitespace-nowrap px-4 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               tab === t ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300"
             }`}
           >
@@ -4045,7 +4113,7 @@ function Admin() {
                     {user?.role}
                   </span>
                   <span className="text-xs text-slate-400">&bull;</span>
-                  <span className="text-xs text-slate-500">{user?.company || "Enterprise"}</span>
+                  <span className="text-xs text-slate-500">{user?.company || "Organization"}</span>
                 </div>
               </div>
             </div>
@@ -4053,7 +4121,14 @@ function Admin() {
             {savedSuccess && (
               <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2 animate-fadeIn">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>Profile details updated successfully!</span>
+                <span>Profile details saved to database!</span>
+              </div>
+            )}
+
+            {saveError && (
+              <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+                <span>{saveError}</span>
               </div>
             )}
 
@@ -4071,13 +4146,12 @@ function Admin() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Work Email</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Work Email (Account ID)</label>
                   <input
                     type="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-violet-500 focus:bg-white transition-colors"
+                    disabled
+                    className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-500 outline-none cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -4097,7 +4171,10 @@ function Admin() {
                   <label className="block text-xs font-medium text-slate-600 mb-1.5">Role Designation</label>
                   <select
                     value={role}
-                    onChange={(e) => setRole(e.target.value)}
+                    onChange={(e) => {
+                      setRole(e.target.value);
+                      if (e.target.value !== "Other") setCustomRole("");
+                    }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-violet-500 focus:bg-white transition-colors"
                   >
                     <option value="Ops Administrator">Ops Administrator</option>
@@ -4105,9 +4182,24 @@ function Admin() {
                     <option value="Billing Specialist">Billing Specialist</option>
                     <option value="Compliance Auditor">Compliance Auditor</option>
                     <option value="Client Representative">Client Representative</option>
+                    <option value="Other">Other</option>
                   </select>
                 </div>
               </div>
+
+              {role === "Other" && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Specify Your Role *</label>
+                  <input
+                    type="text"
+                    value={customRole}
+                    onChange={(e) => setCustomRole(e.target.value)}
+                    placeholder="Enter your role (e.g., Accounts Payable Lead)"
+                    required
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-violet-500 focus:bg-white transition-colors"
+                  />
+                </div>
+              )}
 
               <div className="pt-2 flex justify-end">
                 <button
@@ -4122,19 +4214,19 @@ function Admin() {
           </Card>
 
           <Card className="p-6 col-span-1 space-y-4">
-            <h4 className="text-sm font-bold text-slate-800">Security & Session</h4>
+            <h4 className="text-sm font-bold text-slate-800">Security &amp; Session</h4>
             <div className="space-y-3 text-xs text-slate-600">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
                 <p className="font-semibold text-slate-700">Authentication Method</p>
-                <p className="text-slate-500 mt-0.5">OAuth 2.0 / JWT Bearer</p>
+                <p className="text-slate-500 mt-0.5">SQLite + bcrypt + HS256 JWT</p>
               </div>
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                <p className="font-semibold text-slate-700">Active Permissions</p>
-                <p className="text-slate-500 mt-0.5">Read, Write, Agent Execution, Dispatch</p>
+                <p className="font-semibold text-slate-700">Document Validity Enforcement</p>
+                <p className="text-slate-500 mt-0.5">Non-invoice uploads rejected (HTTP 422)</p>
               </div>
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
                 <p className="font-semibold text-slate-700">Audit Logging</p>
-                <p className="text-slate-500 mt-0.5">Immutable agent logs enabled</p>
+                <p className="text-slate-500 mt-0.5">Pipeline runs &amp; SHA-256 hashes logged</p>
               </div>
             </div>
           </Card>
@@ -4144,56 +4236,46 @@ function Admin() {
       {tab !== "My Profile" && (
         <Card className="p-5">
           {tab === "Clients" && (
-            <div className="space-y-2">
-              {CLIENT_STATS.map((c) => (
-                <div key={c.client} className="flex items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-violet-50 flex items-center justify-center"><Building2 className="w-4 h-4 text-violet-600" /></div>
-                    <span className="text-sm font-medium text-slate-700">{c.client}</span>
+            uniqueClients.length > 0 ? (
+              <div className="space-y-2">
+                {uniqueClients.map((c) => (
+                  <div key={c} className="flex items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-violet-50 flex items-center justify-center"><Building2 className="w-4 h-4 text-violet-600" /></div>
+                      <span className="text-sm font-medium text-slate-700">{c}</span>
+                    </div>
+                    <Badge tone="emerald">Active</Badge>
                   </div>
-                  <Badge tone="emerald">Active</Badge>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">No client organizations extracted yet.</p>
+            )
           )}
           {tab === "Employees" && (
-            <div className="space-y-2">
-              {["Rohan Mehta", "Aditi Sharma", "Kabir Singh", "Sneha Iyer"].map((n) => (
-                <div key={n} className="flex items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-xs font-semibold text-slate-500">{n.split(" ").map((x) => x[0]).join("")}</div>
-                    <span className="text-sm font-medium text-slate-700">{n}</span>
+            uniqueEmployees.length > 0 ? (
+              <div className="space-y-2">
+                {uniqueEmployees.map((n) => (
+                  <div key={n} className="flex items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-xs font-semibold text-slate-500">
+                        {n.split(" ").map((x) => x[0]).join("").slice(0, 2).toUpperCase()}
+                      </div>
+                      <span className="text-sm font-medium text-slate-700">{n}</span>
+                    </div>
+                    <Badge tone="slate">Extracted Record</Badge>
                   </div>
-                  <span className="text-xs text-slate-400">Logistics &middot; Active</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {tab === "Payroll" && (
-            <Field label="Pay cycle" value="Monthly, 1st-end" tone="slate" icon={Wallet} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">No employee or vendor records extracted yet.</p>
+            )
           )}
           {tab === "Business Rules" && (
             <div className="space-y-2">
-              <Field label="Max overtime / week" value="12 hrs" tone="slate" icon={Clock} />
-              <Field label="Auto-approve under" value="\u20B95,000" tone="slate" icon={IndianRupee} />
-              <Field label="Duplicate claim window" value="30 days" tone="slate" icon={ShieldAlert} />
-            </div>
-          )}
-          {tab === "Prompt Settings" && (
-            <div>
-              <p className="text-xs font-semibold text-slate-500 mb-2">Reasoning Agent system prompt</p>
-              <textarea
-                defaultValue="Explain every approval and rejection in plain, non-technical language a finance manager can read in under 30 seconds."
-                rows={4}
-                className="w-full text-sm border border-slate-200 rounded-xl p-3 outline-none focus:border-violet-400 resize-none"
-              />
-            </div>
-          )}
-          {tab === "LLM Settings" && (
-            <div className="space-y-2">
-              <Field label="Reasoning model" value="claude-sonnet-4-6" tone="violet" icon={Cpu} />
-              <Field label="Temperature" value="0.2" tone="slate" icon={SlidersHorizontal} />
-              <Field label="Max tokens / call" value="1,000" tone="slate" icon={Layers} />
+              <Field label="Max working days / month" value="26 days (warning), 31 max" tone="slate" icon={Calendar} />
+              <Field label="Overtime review threshold" value="> 20 hrs" tone="slate" icon={Clock} />
+              <Field label="Duplicate check scope" value="Invoice ID, File SHA-256, Entity+Period+Amount" tone="slate" icon={ShieldAlert} />
             </div>
           )}
         </Card>
@@ -4240,9 +4322,17 @@ export default function InvoiceOS() {
       )}
 
       <div className="flex-1 flex flex-col min-w-0">
-        <Topbar title={TITLES[active]} onMenu={() => setMobileOpen(true)} onNavigate={setActive} />
+        <Topbar
+          title={TITLES[active]}
+          onMenu={() => setMobileOpen(true)}
+          onNavigate={setActive}
+          onStage={setStage}
+          setWorkflowResult={setWorkflowResult}
+        />
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
-          {active === "dashboard" && <Dashboard onNavigate={setActive} onStage={setStage} />}
+          {active === "dashboard" && (
+            <Dashboard onNavigate={setActive} onStage={setStage} setWorkflowResult={setWorkflowResult} />
+          )}
           {active === "pipeline" && (
             <Pipeline
               stage={stage}
@@ -4253,13 +4343,14 @@ export default function InvoiceOS() {
               setWorkflowResult={setWorkflowResult}
             />
           )}
-          {active === "analytics" && <Analytics workflowResult={workflowResult} onNavigate={setActive} onStage={setStage} />}
-          {active === "assistant" && <Assistant workflowResult={workflowResult} onNavigate={setActive} onStage={setStage} />}
+          {active === "analytics" && <Analytics onNavigate={setActive} onStage={setStage} />}
+          {active === "assistant" && <Assistant workflowResult={workflowResult} />}
           {active === "portal" && (
             <ClientPortal
               onNavigate={setActive}
               onStage={setStage}
               workflowResult={workflowResult}
+              setWorkflowResult={setWorkflowResult}
             />
           )}
           {active === "admin" && <Admin />}

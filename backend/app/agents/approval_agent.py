@@ -1,20 +1,23 @@
-def run_approval_agent(payload: dict):
-    trust_score = payload.get("trust_score", 96)
+def run_approval_agent(payload: dict) -> dict:
+    trust_score = float(payload.get("trust_score", 0))
     fraud_risk = payload.get("fraud_risk", "LOW")
+    has_issues = bool(payload.get("has_issues", False))
 
-    if trust_score >= 90 and fraud_risk == "LOW":
-        decision = "Auto Approved"
-        route = "Direct Dispatch"
-    elif trust_score >= 75:
-        decision = "Manager Review Required"
+    if not has_issues and trust_score >= 85 and fraud_risk == "LOW":
+        recommended = "Recommend Approval"
+        route = "Ready for Manager Sign-Off"
+    elif trust_score >= 65 and fraud_risk != "HIGH":
+        recommended = "Manager Review Required"
         route = "Manager Approval Queue"
     else:
-        decision = "Finance Review Required"
-        route = "Finance Team Queue"
+        recommended = "Finance Hold Recommended"
+        route = "Finance Escalation Queue"
 
+    # Always require explicit human sign-off before Dispatch unlocks
     return {
         "agent": "Approval Agent",
-        "decision": decision,
+        "decision": "pending",
+        "ai_recommendation": recommended,
         "route": route,
-        "status": "completed"
+        "status": "awaiting_signoff",
     }

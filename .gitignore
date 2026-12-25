@@ -25,11 +25,17 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 backend/generated_invoices/*
 !backend/generated_invoices/.gitkeep
+uploads/*
+!uploads/.gitkeep
+generated_invoices/*
+!generated_invoices/.gitkeep
 
-# Environment variables
+# Environment variables & local secrets/db
 .env
 .env.local
 .env.*.local
+*.db
+.jwt_secret
 
 # Editor directories and files
 .vscode/*

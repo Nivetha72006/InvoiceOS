@@ -1,151 +1,187 @@
 import os
+import re
 import uuid
-from reportlab.pdfgen import canvas
+from datetime import datetime, timezone
 from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 
 
-def run_invoice_agent(payload: dict):
-    data = payload.get("extracted_json", payload)
+def run_invoice_agent(payload: dict) -> dict:
+    data = payload.get("extracted_json") or payload
 
     os.makedirs("generated_invoices", exist_ok=True)
 
-    employee = data.get("employee_name", "Arjun Mehta")
-    emp_id = data.get("employee_id", "EMP-2291")
-    client = data.get("client_name", "Nova Retail Pvt Ltd")
-    client_code = data.get("client_code", "CL-EMP2")
-    month = data.get("month", "August 2026")
-    department = data.get("department", "POS Migration")
-    working_days = data.get("working_days", 21)
-    overtime = data.get("overtime_hours", 5.5)
-    ot_amount = data.get("ot_amount", 330)
-    net_pay = data.get("net_pay", 17130)
+    employee = data.get("employee_name") or data.get("vendor_name") or "Primary Resource"
+    emp_id = data.get("employee_id") or data.get("invoice_number") or "N/A"
+    client = data.get("client_name") or "Unspecified Client"
+    client_code = data.get("client_code") or "N/A"
+    month = data.get("month") or data.get("invoice_date") or datetime.now(timezone.utc).strftime("%B %Y")
+    department = data.get("department") or data.get("job_title") or "Services"
+    currency = data.get("currency") or "AED"
 
-    clean_id = emp_id.replace("-", "").replace(" ", "")
-    invoice_id = f"INV-2026-{clean_id[-4:] if len(clean_id) >= 4 else '2291'}"
+    working_days = data.get("working_days")
+    overtime = data.get("overtime_hours")
+    ot_amount = float(data.get("ot_amount") or 0)
+    tax_amount = float(data.get("tax_amount") or 0)
+    net_pay = float(data.get("net_pay") or 0)
+    raw_line_items = data.get("line_items") or []
+
+    # Determine real invoice ID
+    if data.get("invoice_number"):
+        safe_inv = re.sub(r"[^A-Za-z0-9\-_]", "", str(data["invoice_number"]))
+        invoice_id = safe_inv or f"INV-{uuid.uuid4().hex[:6].upper()}"
+    else:
+        clean_id = re.sub(r"[^A-Za-z0-9]", "", str(emp_id))
+        suffix = clean_id[-4:] if len(clean_id) >= 4 else uuid.uuid4().hex[:4].upper()
+        invoice_id = f"INV-{datetime.now(timezone.utc).year}-{suffix}"
+
+    # Build genuine line items from extracted document data (never fabricate 800/day if not present)
+    line_items = []
+    if raw_line_items:
+        for idx, item in enumerate(raw_line_items, start=1):
+            line_items.append({
+                "item": idx,
+                "description": item.get("description") or f"Service Item {idx}",
+                "qty": item.get("quantity") or 1,
+                "unit_rate": float(item.get("unit_rate") or 0),
+                "amount": float(item.get("amount") or 0),
+            })
+    elif working_days is not None and float(working_days) > 0:
+        wd = float(working_days)
+        base_amt = max(0.0, net_pay - ot_amount - tax_amount)
+        unit_rate = round(base_amt / wd, 2) if wd > 0 else base_amt
+        line_items.append({
+            "item": 1,
+            "description": f"{department} ({month}) - {employee}",
+            "qty": f"{wd:g} Days",
+            "unit_rate": unit_rate,
+            "amount": round(base_amt, 2),
+        })
+        if overtime and float(overtime) > 0:
+            ot_h = float(overtime)
+            ot_rate = round(ot_amount / ot_h, 2) if (ot_h > 0 and ot_amount > 0) else 0.0
+            line_items.append({
+                "item": 2,
+                "description": f"Approved Overtime ({month}) - {employee}",
+                "qty": f"{ot_h:g} Hrs",
+                "unit_rate": ot_rate,
+                "amount": round(ot_amount, 2),
+            })
+    else:
+        line_items.append({
+            "item": 1,
+            "description": f"{department} ({month}) - {employee}",
+            "qty": "1",
+            "unit_rate": round(max(0.0, net_pay - tax_amount), 2),
+            "amount": round(max(0.0, net_pay - tax_amount), 2),
+        })
+
+    if tax_amount > 0:
+        line_items.append({
+            "item": len(line_items) + 1,
+            "description": "Tax / VAT",
+            "qty": "-",
+            "unit_rate": 0.0,
+            "amount": round(tax_amount, 2),
+        })
+
     file_path = f"generated_invoices/{invoice_id}.pdf"
+    issue_date_str = data.get("invoice_date") or datetime.now(timezone.utc).strftime("%B %d, %Y")
 
-    # Generate PDF file using reportlab
+    # Generate PDF file using reportlab with real extracted line items
     try:
         c = canvas.Canvas(file_path, pagesize=A4)
         c.setFont("Helvetica-Bold", 18)
-        c.drawString(50, 800, "INVOICEOS ENTERPRISE INVOICE")
-        
+        c.drawString(50, 800, "INVOICEOS TAX INVOICE")
+
         c.setFont("Helvetica", 10)
-        c.drawString(50, 780, f"Invoice ID: {invoice_id} | Date: August 15, 2026 | Due Date: September 15, 2026")
-        
+        c.drawString(50, 780, f"Invoice ID: {invoice_id} | Date: {issue_date_str}")
+
         c.setStrokeColorRGB(0.8, 0.8, 0.8)
         c.line(50, 770, 545, 770)
 
-        c.setFont("Helvetica-Bold", 12)
-        c.drawString(50, 750, "Billed To:")
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(50, 750, "Billing & Party Details:")
         c.setFont("Helvetica", 10)
         c.drawString(50, 735, f"Client: {client} ({client_code})")
-        c.drawString(50, 720, f"Employee: {employee} ({emp_id})")
-        c.drawString(50, 705, f"Project/Dept: {department} | Period: {month}")
+        c.drawString(50, 720, f"Resource / Vendor: {employee} ({emp_id})")
+        c.drawString(50, 705, f"Department / Scope: {department} | Period: {month}")
 
-        c.setFont("Helvetica-Bold", 11)
+        c.setFont("Helvetica-Bold", 10)
         c.drawString(50, 670, "Description")
-        c.drawString(320, 670, "Qty / Units")
-        c.drawString(450, 670, "Amount (AED)")
+        c.drawString(300, 670, "Qty")
+        c.drawString(380, 670, f"Rate ({currency})")
+        c.drawString(465, 670, f"Amount ({currency})")
         c.line(50, 665, 545, 665)
 
-        c.setFont("Helvetica", 10)
-        base_calc = working_days * 800
-        c.drawString(50, 645, f"Standard Consulting Services ({month})")
-        c.drawString(320, 645, f"{working_days} Days")
-        c.drawString(450, 645, f"{base_calc:,.2f}")
+        y = 645
+        c.setFont("Helvetica", 9)
+        for li in line_items[:12]:
+            c.drawString(50, y, str(li["description"])[:45])
+            c.drawString(300, y, str(li["qty"]))
+            c.drawString(380, y, f"{li['unit_rate']:,.2f}" if li["unit_rate"] else "-")
+            c.drawString(465, y, f"{li['amount']:,.2f}")
+            y -= 18
 
-        c.drawString(50, 625, "Approved Overtime Compensation (1.5x)")
-        c.drawString(320, 625, f"{overtime} Hours")
-        c.drawString(450, 625, f"{ot_amount:,.2f}")
-
-        c.line(50, 610, 545, 610)
+        c.line(50, y - 4, 545, y - 4)
         c.setFont("Helvetica-Bold", 12)
-        c.drawString(320, 590, "Total Due:")
-        c.drawString(450, 590, f"AED {net_pay:,.2f}")
-
-        c.setFont("Helvetica-Oblique", 9)
-        c.drawString(50, 540, "Thank you for your business. Remit payment to Standard Chartered Bank UAE, IBAN: AE070331234567890123456")
+        c.drawString(320, y - 24, "Total Due:")
+        c.drawString(445, y - 24, f"{currency} {net_pay:,.2f}")
         c.save()
     except Exception as e:
         print("PDF Gen Notice:", e)
 
+    email_to = data.get("email") or ""
     email_draft = {
-        "to": f"billing@{client.lower().replace(' ', '').replace('pvt', '').replace('ltd', '')[:10]}.com",
-        "cc": "finance@invoiceos.ai, priya.nair@invoiceos.ai",
-        "subject": f"Invoice {invoice_id} - {month} Timesheet & Billing - {client}",
+        "to": email_to,
+        "subject": f"Invoice {invoice_id} - {month} - {client}",
         "body": (
             f"Dear Accounts Payable Team at {client},\n\n"
-            f"Please find attached Invoice {invoice_id} for the billing period {month}.\n\n"
-            f"Summary Breakdown:\n"
-            f"- Resource: {employee} ({emp_id})\n"
-            f"- Project / Role: {department}\n"
-            f"- Standard Working Days: {working_days} Days\n"
-            f"- Approved Overtime: {overtime} Hours (AED {ot_amount:,.2f})\n"
-            f"- Total Net Amount Payable: AED {net_pay:,.2f}\n\n"
-            f"Payment is due within 30 days. Please reply with remittance confirmation.\n\n"
-            f"Best regards,\n"
-            f"InvoiceOS Finance & Operations Team\n"
-            f"finance@invoiceos.ai"
-        )
+            f"Please find attached Invoice {invoice_id} for {month}.\n\n"
+            f"Summary:\n"
+            f"- Party / Resource: {employee} ({emp_id})\n"
+            f"- Scope / Dept: {department}\n"
+            f"- Total Amount Due: {currency} {net_pay:,.2f}\n\n"
+            f"Best regards,\nInvoiceOS Operations"
+        ),
     }
 
     erp_payload = {
         "DocumentHeader": {
             "DocumentType": "ACCREC_INV",
             "InvoiceNumber": invoice_id,
-            "CompanyCode": "AE01",
             "BusinessPartner": client_code,
             "CustomerName": client,
-            "PostingDate": "2026-08-15",
-            "DocumentDate": "2026-08-15",
-            "Currency": "AED",
-            "TotalGrossAmount": net_pay,
-            "TotalNetAmount": net_pay,
-            "PaymentTerms": "NET30"
+            "DocumentDate": issue_date_str,
+            "Currency": currency,
+            "TotalNetAmount": round(net_pay, 2),
         },
         "LineItems": [
             {
-                "ItemNumber": 1,
-                "GLAccount": "4100-CONSULTING-REV",
-                "CostCenter": "CC-POS-MIG",
-                "Description": f"{month} Standard Consulting Services - {employee}",
-                "Quantity": working_days,
-                "UnitOfMeasure": "DAY",
-                "UnitPrice": 800.00,
-                "NetAmount": working_days * 800,
-                "TaxCode": "VAT_ZERO"
-            },
-            {
-                "ItemNumber": 2,
-                "GLAccount": "4110-OVERTIME-REV",
-                "CostCenter": "CC-POS-MIG",
-                "Description": f"{month} Approved Overtime (1.5x) - {employee}",
-                "Quantity": overtime,
-                "UnitOfMeasure": "HR",
-                "UnitPrice": 60.00,
-                "NetAmount": ot_amount,
-                "TaxCode": "VAT_ZERO"
+                "ItemNumber": li["item"],
+                "Description": li["description"],
+                "Quantity": li["qty"],
+                "UnitPrice": li["unit_rate"],
+                "NetAmount": li["amount"],
             }
-        ]
+            for li in line_items
+        ],
     }
-
-    excel_rows = [
-        {"Item": 1, "GL Account": "4100-CONSULTING", "Cost Center": "CC-POS-MIG", "Description": f"{month} Standard Consulting - {employee}", "Qty": f"{working_days} Days", "Rate": "AED 800.00", "Amount": f"AED {working_days*800:,.2f}"},
-        {"Item": 2, "GL Account": "4110-OVERTIME", "Cost Center": "CC-POS-MIG", "Description": f"{month} Approved Overtime - {employee}", "Qty": f"{overtime} Hrs", "Rate": "AED 60.00", "Amount": f"AED {ot_amount:,.2f}"},
-    ]
 
     return {
         "agent": "Invoice Generator Agent",
         "status": "generated",
         "invoice_id": invoice_id,
         "invoice_file": file_path,
-        "amount": f"{net_pay:,.2f}" if isinstance(net_pay, (int, float)) else str(net_pay),
-        "currency": "AED",
+        "amount": f"{net_pay:,.2f}",
+        "net_pay": round(net_pay, 2),
+        "currency": currency,
+        "line_items": line_items,
+        "selected_format": "PDF",
         "formats": {
             "pdf_file": file_path,
             "email_draft": email_draft,
             "erp_payload": erp_payload,
-            "excel_rows": excel_rows
-        }
+            "excel_rows": line_items,
+        },
     }

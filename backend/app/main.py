@@ -1,5 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import os
 
@@ -34,6 +35,8 @@ app.add_middleware(
 os.makedirs("uploads", exist_ok=True)
 os.makedirs("generated_invoices", exist_ok=True)
 
+SAMPLES_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../samples"))
+
 # -------------------------------
 # Static folders
 # -------------------------------
@@ -53,6 +56,16 @@ app.mount(
 # Register all routes
 # -------------------------------
 app.include_router(router)
+
+
+@app.get("/samples/{filename}")
+def download_sample_file(filename: str):
+    safe_name = os.path.basename(filename)
+    file_path = os.path.join(SAMPLES_DIR, safe_name)
+    if not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="Sample file not found.")
+    return FileResponse(path=file_path, filename=safe_name)
+
 
 # -------------------------------
 # Home

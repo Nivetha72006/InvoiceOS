@@ -1,40 +1,20 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { loginUser, registerUser } from "../api";
+import { getCurrentUser, loginUser, registerUser, updateUserProfileApi } from "../api";
 
 export const AuthContext = createContext(null);
 
-export const DEMO_USERS = [
-  {
-    id: "demo-admin",
-    name: "Nivi Mehra",
-    email: "nivi@invoiceos.ai",
-    role: "Ops Administrator",
-    company: "InvoiceOS Global",
-    avatarBg: "from-violet-600 to-indigo-600",
-    initials: "NM",
-  },
-  {
-    id: "demo-finance",
-    name: "Arjun Verma",
-    email: "arjun@meridian.com",
-    role: "Finance Manager",
-    company: "Meridian Logistics",
-    avatarBg: "from-emerald-600 to-teal-600",
-    initials: "AV",
-  },
-  {
-    id: "demo-auditor",
-    name: "Sarah Jenkins",
-    email: "sarah@audittrail.io",
-    role: "Compliance Auditor",
-    company: "Northbridge Foods",
-    avatarBg: "from-sky-600 to-blue-600",
-    initials: "SJ",
-  },
-];
-
 const STORAGE_USER_KEY = "invoiceos_auth_user";
 const STORAGE_TOKEN_KEY = "invoiceos_auth_token";
+
+function extractErrorMessage(err, fallback) {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (detail && typeof detail === "object" && detail.message) return detail.message;
+  if (err?.code === "ERR_NETWORK" || err?.message?.includes("Network Error")) {
+    return "Cannot connect to authentication server (http://127.0.0.1:8000). Please ensure the backend is running.";
+  }
+  return err?.message || fallback;
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -56,25 +36,37 @@ export function AuthProvider({ children }) {
 
   const [loading, setLoading] = useState(false);
 
+  // Verify persisted session token with backend on startup
   useEffect(() => {
-    if (user) {
-      localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(user));
-    } else {
-      localStorage.removeItem(STORAGE_USER_KEY);
+    if (!token) {
+      setUser(null);
+      return;
     }
-  }, [user]);
-
-  useEffect(() => {
-    if (token) {
-      localStorage.setItem(STORAGE_TOKEN_KEY, token);
-    } else {
-      localStorage.removeItem(STORAGE_TOKEN_KEY);
-    }
+    let cancelled = false;
+    getCurrentUser()
+      .then((res) => {
+        if (!cancelled && res?.user) {
+          setUser(res.user);
+          localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(res.user));
+        }
+      })
+      .catch((err) => {
+        // Clear invalid/expired session on 401
+        if (!cancelled && err?.response?.status === 401) {
+          setUser(null);
+          setToken(null);
+          localStorage.removeItem(STORAGE_USER_KEY);
+          localStorage.removeItem(STORAGE_TOKEN_KEY);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const getInitials = (name) => {
     if (!name) return "US";
-    const parts = name.trim().split(" ");
+    const parts = name.trim().split(" ").filter(Boolean);
     if (parts.length >= 2) {
       return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
     }
@@ -84,55 +76,24 @@ export function AuthProvider({ children }) {
   const login = async ({ email, password, rememberMe = true }) => {
     setLoading(true);
     try {
-      let userData = null;
-      let userToken = null;
-
-      try {
-        const response = await loginUser({ email, password });
-        if (response && response.user) {
-          userData = response.user;
-          userToken = response.access_token || "jwt_demo_token_" + Date.now();
-        }
-      } catch (err) {
-        console.warn("Backend auth offline or error, using client-side fallback:", err.message);
+      const response = await loginUser({ email, password, rememberMe });
+      if (!response?.user || !response?.access_token) {
+        throw new Error("Invalid authentication response from server.");
       }
 
-      if (!userData) {
-        const matchedDemo = DEMO_USERS.find(
-          (u) => u.email.toLowerCase() === email.toLowerCase()
-        );
-        if (matchedDemo) {
-          userData = { ...matchedDemo };
-        } else {
-          const generatedName = email.split("@")[0].replace(/[._-]/g, " ");
-          const formattedName = generatedName
-            .split(" ")
-            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-            .join(" ") || "Demo User";
+      const userData = {
+        ...response.user,
+        initials: response.user.initials || getInitials(response.user.name),
+        avatarBg: response.user.avatarBg || "from-violet-600 to-indigo-600",
+      };
 
-          userData = {
-            id: "user_" + Date.now(),
-            name: formattedName,
-            email: email,
-            role: "Ops Administrator",
-            company: "Enterprise Corp",
-            avatarBg: "from-violet-600 to-indigo-600",
-            initials: getInitials(formattedName),
-          };
-        }
-        userToken = "jwt_token_" + Math.random().toString(36).substring(2);
-      } else {
-        if (!userData.initials) {
-          userData.initials = getInitials(userData.name);
-        }
-        if (!userData.avatarBg) {
-          userData.avatarBg = "from-violet-600 to-indigo-600";
-        }
-      }
-
+      localStorage.setItem(STORAGE_TOKEN_KEY, response.access_token);
+      localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(userData));
+      setToken(response.access_token);
       setUser(userData);
-      setToken(userToken);
       return { success: true, user: userData };
+    } catch (err) {
+      throw new Error(extractErrorMessage(err, "Invalid email or password."));
     } finally {
       setLoading(false);
     }
@@ -141,50 +102,27 @@ export function AuthProvider({ children }) {
   const register = async ({ name, email, password, company, role }) => {
     setLoading(true);
     try {
-      let userData = null;
-      let userToken = null;
-
-      try {
-        const response = await registerUser({ name, email, password, company, role });
-        if (response && response.user) {
-          userData = response.user;
-          userToken = response.access_token || "jwt_reg_token_" + Date.now();
-        }
-      } catch (err) {
-        console.warn("Backend register offline or error, using client-side fallback:", err.message);
+      const response = await registerUser({ name, email, password, company, role });
+      if (!response?.user || !response?.access_token) {
+        throw new Error("Invalid registration response from server.");
       }
 
-      if (!userData) {
-        userData = {
-          id: "user_" + Date.now(),
-          name: name.trim(),
-          email: email.trim(),
-          role: role || "Ops Administrator",
-          company: company ? company.trim() : "Organization",
-          avatarBg: "from-violet-600 to-sky-600",
-          initials: getInitials(name),
-        };
-        userToken = "jwt_reg_" + Math.random().toString(36).substring(2);
-      } else {
-        if (!userData.initials) {
-          userData.initials = getInitials(userData.name);
-        }
-        if (!userData.avatarBg) {
-          userData.avatarBg = "from-violet-600 to-sky-600";
-        }
-      }
+      const userData = {
+        ...response.user,
+        initials: response.user.initials || getInitials(response.user.name),
+        avatarBg: response.user.avatarBg || "from-violet-600 to-sky-600",
+      };
 
+      localStorage.setItem(STORAGE_TOKEN_KEY, response.access_token);
+      localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(userData));
+      setToken(response.access_token);
       setUser(userData);
-      setToken(userToken);
       return { success: true, user: userData };
+    } catch (err) {
+      throw new Error(extractErrorMessage(err, "Registration failed."));
     } finally {
       setLoading(false);
     }
-  };
-
-  const loginDemo = (demoUser) => {
-    setUser({ ...demoUser });
-    setToken("demo_token_" + demoUser.id);
   };
 
   const logout = () => {
@@ -194,16 +132,17 @@ export function AuthProvider({ children }) {
     localStorage.removeItem(STORAGE_TOKEN_KEY);
   };
 
-  const updateProfile = (updates) => {
-    setUser((prev) => {
-      if (!prev) return prev;
-      const updated = {
-        ...prev,
-        ...updates,
-        initials: updates.name ? getInitials(updates.name) : prev.initials,
-      };
-      return updated;
-    });
+  const updateProfile = async (updates) => {
+    try {
+      const res = await updateUserProfileApi(updates);
+      if (res?.user) {
+        localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(res.user));
+        setUser(res.user);
+        return res.user;
+      }
+    } catch (err) {
+      throw new Error(extractErrorMessage(err, "Failed to update profile."));
+    }
   };
 
   return (
@@ -211,11 +150,10 @@ export function AuthProvider({ children }) {
       value={{
         user,
         token,
-        isAuthenticated: !!user,
+        isAuthenticated: !!(user && token),
         loading,
         login,
         register,
-        loginDemo,
         logout,
         updateProfile,
       }}

@@ -1,0 +1,11 @@
+Weekly Product Sync Notes - Tuesday
+Attendees: Maya, Jordan, Priya
+
+Agenda:
+1. Review mobile navigation animations.
+2. Finalize onboarding welcome copy and dark mode palette.
+3. Schedule design critique for Friday morning.
+
+Action Items:
+- Share updated Figma links in team chat.
+- Test responsive breakpoints on tablet screens.

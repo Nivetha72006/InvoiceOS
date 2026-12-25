@@ -1,0 +1,38 @@
+From: NordicTech Consulting <accounts@nordictech.io>
+To: Acme Holdings Finance <finance@acmeholdings.com>
+Subject: Tax Invoice INV-2026-4112 - December 2026 Engineering Retainer
+Date: Tue, 22 Dec 2026 10:15:00 +0400
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Dear Acme Holdings Finance Team,
+
+Please find below the billing summary for December 2026 services.
+
+Invoice Number: INV-2026-4112
+Invoice Date: 2026-12-22
+Due Date: 2027-01-06
+Vendor Name: NordicTech Consulting Ltd
+Client Name: Acme Holdings Corp
+Client Code: ACM-512
+Employee Name: Daniel Vance
+Employee ID: EMP-4102
+Email: finance@acmeholdings.com
+Billing Period: December 2026
+Working Days: 20
+Overtime Hours: 6 hrs
+OT Amount: AED 900.00
+Subtotal: AED 14000.00
+VAT (5%): AED 700.00
+Total Amount Due: AED 15600.00
+Currency: AED
+
+Line Items:
+Platform Engineering Retainer  20 days  700.00  14000.00
+Approved Overtime Support       6 hrs   150.00    900.00
+
+Payment Terms: Net 15 via Bank Transfer.
+
+Regards,
+Accounts Receivable
+NordicTech Consulting Ltd
